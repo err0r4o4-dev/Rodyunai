@@ -17,11 +17,12 @@ Based on `docs/prototype-desktop.png`, which covers only the dark desktop theme.
 
 Dark values are estimated from the image. Use tokens and do not hardcode colors in components.
 
-| Token | Dark (default) | Light (proposed) | Use |
+| Token | Dark (default) | Light | Use |
 | --- | --- | --- | --- |
 | `canvas` | `#0D1015` | `#F4F7F8` | Page background |
 | `panel` | `#181E25` | `#FFFFFF` | Cards, sidebar, popup |
 | `line` | `#2B333D` | `#D5DDE1` | Dividers |
+| `field-line` | `#6B7783` | `#7B8993` | Input borders |
 | `ink` | `#F5F7F8` | `#14201F` | Primary text |
 | `ink-muted` | `#A9B4BE` | `#52616B` | Secondary text |
 | `accent` | `#2ACFB4` | `#0F766E` | Primary button, focus |
@@ -33,9 +34,10 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Vehicle color choices: `#2ACFB4`, `#F96D8B`, `#F6DC57`, `#6FA8FF`, `#C08CFF`, `#FF9F5A`. The first three come from the image and the rest are proposed.
 - Never use color alone to convey meaning. Pair it with a name, icon, or text.
 - Give pins an outline that stands out from the map in both themes.
+- In the dark theme, darken the standard map tiles with a CSS filter on the tile layer only.
 - Keep normal text contrast at 4.5:1 or higher.
 
-## Typography and Shape (proposed)
+## Typography and Shape
 
 - Use Noto Sans Thai with system font fallbacks.
 - Use 28px for page titles, 18px for card titles, 16px for body text, and 14px for secondary text.

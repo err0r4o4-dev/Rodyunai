@@ -2,7 +2,7 @@
 
 A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
 
-> Status: there is a prototype image and one board. There is no code yet, and the board has not been tested.
+> Status: the website works with mock data. There is no backend yet, and the board has not been tested.
 
 ![Desktop prototype](docs/prototype-desktop.png)
 
@@ -56,7 +56,16 @@ Use this only with your own vehicles. Private keys stay on the backend, and the 
 
 ## Getting Started
 
-There is no app to run yet. PowerShell commands will be added when code exists in Phase 1.
+The website needs Node.js 24.15 or later. It shows made-up data and does not connect to a real vehicle yet.
+
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Open <http://127.0.0.1:5173>. Changes to vehicles are lost when the page reloads.
+
+Add `?mock=` to the URL to see other states: `empty`, `error`, `refresh-error`, `save-error`, or `slow`. For example, <http://127.0.0.1:5173/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error.
 
 ## Documents
 

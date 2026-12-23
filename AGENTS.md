@@ -45,21 +45,24 @@ Phase rules:
 | --- | --- |
 | Frontend | React, Vite, TypeScript, Tailwind |
 | Map | React Leaflet, OpenStreetMap |
+| Frontend libraries | React Router, Lucide icons, Fontsource Noto Sans Thai |
+| Frontend checks | Vitest, Testing Library, jsdom, ESLint, typescript-eslint |
 | Backend | Go Modular Monolith |
 | Database | PostgreSQL |
 | Runtime | Docker |
 | Apple Find My | Macless-Haystack, run as a separate program |
 | Google Find Hub | GoogleFindMyTools, Phase 7 only |
 
+- Keep TypeScript below 6.1 until `typescript-eslint` supports a newer version.
 - Do not add another framework, library, or service without approval. State the reason and license when asking.
 
 ## Project Structure
 
-No application code exists yet. The planned layout is in `PLANS.md`.
+The planned layout of all parts is in `PLANS.md`.
 
 - `docs/`: reference images.
 - `.claude/skills/`: project skills.
-- `frontend/`: web app, planned for Phase 1.
+- `frontend/`: web app. It uses mock data until Phase 5.
 - `backend/`: API and collector, planned for Phase 3.
 
 ## Location and UI Wording Rules
@@ -108,7 +111,16 @@ Git and destructive commands:
 
 ## Quality Gates
 
-- No application code exists yet, so there are no build, lint, or test commands. Add the real commands here when they are created.
+Run these from the repo root after frontend changes. All must pass:
+
+```powershell
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run test
+npm --prefix frontend run build
+```
+
+- The backend has no commands yet. Add them here in Phase 3.
 - Write commands in documents and reports as PowerShell.
 - Report only results that were actually checked. Separate passed, failed, and not checked.
 - Do not change tests or disable lint rules to make checks pass.
