@@ -1,7 +1,5 @@
                                             # แผน RodYuNai
 
-ข้อที่กำกับว่า **(เสนอ)** ยังไม่ได้รับการยืนยันจากเจ้าของ
-
 ## สถาปัตยกรรม
 
 ```text
@@ -20,7 +18,7 @@ ESP32 → มือถือที่ผ่าน → Apple → Macless-Haystack
 - Macless-Haystack คืนรายงานที่ยังเข้ารหัส collector ต้องถอดรหัสเอง private key จึงต้องอยู่ที่ backend
 - `POST /` ของ Macless-Haystack ไม่มี authentication เป็นค่าเริ่มต้น ให้ collector เรียกผ่าน Docker network ภายใน ถ้าต้องเปิด port ให้ผูกกับ `127.0.0.1` เท่านั้น
 
-### โครงสร้างโฟลเดอร์ (เสนอ)
+### โครงสร้างโฟลเดอร์
 
 ```text
 frontend/src/
@@ -31,9 +29,10 @@ backend/
   cmd/server/          จุดเริ่มโปรแกรม
   internal/vehicle/    รถและแท็ก
   internal/location/   ตำแหน่งและประวัติ
-  internal/collector/  ดึง ถอดรหัส บันทึก
-  internal/platform/   config, database, http
+  internal/collector/  ดึง ถอดรหัส บันทึก (Phase 4)
+  internal/platform/   config, database, http, error กลาง
   migrations/
+compose.yaml           API และ PostgreSQL
 ```
 
 Frontend เป็น Hybrid Feature-Based: โค้ดเฉพาะหน้าอยู่ใน `features/` ของที่ใช้ร่วมกันอยู่ใน `shared/` และ feature ห้าม import กันเอง
@@ -46,7 +45,7 @@ Frontend เป็น Hybrid Feature-Based: โค้ดเฉพาะหน้
 | POST | `/api/vehicles` | 201 `Vehicle` |
 | PATCH | `/api/vehicles/:id` | 200 `Vehicle` |
 | DELETE | `/api/vehicles/:id` | 204 |
-| GET | `/api/vehicles/:id/latest` | 200 `Location` หรือ `null` เมื่อยังไม่เคยพบ (เสนอ) |
+| GET | `/api/vehicles/:id/latest` | 200 `Location` หรือ `null` เมื่อยังไม่เคยพบ |
 | GET | `/api/vehicles/:id/history?from=ISO&to=ISO` | 200 `Location[]` ใหม่ไปเก่า |
 | GET | `/api/health` | 200 เมื่อ API และ database ใช้งานได้ |
 
@@ -69,16 +68,17 @@ type Location = {
 }
 ```
 
-รายละเอียดที่เสนอ:
+รายละเอียด:
 
 - `color` เป็น `#RRGGBB`
 - `seenAt`, `from`, `to` เป็น ISO 8601 ที่มี timezone ช่วงเวลาคือ `from <= seenAt < to`
 - `latest` เลือก `seenAt` ใหม่ที่สุดจากทุก `source`
-- error เป็น `{ "error": { "code": "...", "message": "..." } }` ใช้ 400 ข้อมูลไม่ถูกต้อง, 404 ไม่พบรถ, 500 ระบบผิดพลาด
-- `/api/health` บอกเวลาที่ collector ดึงสำเร็จครั้งล่าสุด โดยไม่เปิดเผยข้อมูลภายใน
+- error เป็น `{ "error": { "code": "...", "message": "..." } }` ใช้ 400 ข้อมูลไม่ถูกต้อง, 404 ไม่พบรถ, 500 ระบบผิดพลาด, 503 `/api/health` เมื่อ database ใช้ไม่ได้, 403 เมื่อเว็บนอก `ALLOWED_ORIGINS` สั่งแก้ข้อมูล
+- POST และ PATCH ไม่รับ field ที่ไม่รู้จักหรือ `null`, ชื่อรถยาว 1-60 ตัวอักษร
+- `/api/health` คืน `{ "status": "ok", "collectorLastSuccessAt": ISO หรือ null }` เป็น `null` จนกว่าจะมี collector และ API ยังนับว่าปกติแม้ collector ล่ม
 - "วันนี้" คิดตาม `Asia/Bangkok` และ frontend แปลงเป็น `from`/`to`
 
-## Database (เสนอ)
+## Database
 
 | ตาราง | คอลัมน์ |
 | --- | --- |
@@ -87,9 +87,10 @@ type Location = {
 | `locations` | `id`, `vehicle_id`, `lat`, `lng`, `accuracy_m`, `seen_at`, `source`, `received_at` |
 
 - เวลาใช้ `timestamptz` และเก็บเป็น UTC
-- `tags.key_ref` เป็นชื่ออ้างอิงของ key ไม่ใช่ค่า key และไม่ส่งออกทาง API
+- `tags.key_ref` เป็นชื่ออ้างอิงของ key ไม่ใช่ค่า key และไม่ส่งออกทาง API ยาวไม่เกิน 32 ตัวอักษร จึงใส่ค่า key จริงโดยพลาดไม่ได้
 - `tags` จำกัด 1 แท็กต่อรถต่อ `source`
 - `locations` กันซ้ำด้วย unique `(vehicle_id, source, seen_at)` และมี index `(vehicle_id, seen_at DESC)`
+- ลบประวัติที่เก่ากว่า 90 วันตอนเปิด server และทุก 24 ชั่วโมง แต่เก็บตำแหน่งล่าสุดของรถแต่ละคันไว้เสมอ ไม่เช่นนั้นรถที่จอดนานจะกลายเป็น "ไม่เคยพบ"
 - ตรวจ `lat`, `lng`, `type`, `source` ด้วย check constraint
 
 ## เฟสและเกณฑ์ว่าเสร็จ
@@ -182,8 +183,8 @@ type Location = {
 | D1 | แผนที่ในธีมมืด: tile มาตรฐานของ OpenStreetMap เป็นสีสว่าง ไม่เหมือนภาพต้นแบบ | **ตัดสินใจแล้ว (2026-12-23):** ปรับสี tile ด้วย CSS filter | Phase 1 |
 | D2 | สีธีมสว่างและฟอนต์ ซึ่งภาพต้นแบบไม่ได้กำหนด | **ตัดสินใจแล้ว (2026-12-23):** ใช้ค่าใน `DESIGN.md` | Phase 1 |
 | D3 | วิธีดูตำแหน่งใน Phase 2: แอปของ Macless-Haystack ต้องนำ private key เข้าเบราว์เซอร์หรือมือถือ ซึ่งขัดกับกฎ key | อนุญาตเฉพาะ key ทดสอบ แล้วสร้าง key ใหม่ก่อนใช้จริง | Phase 2 |
-| D4 | ที่เก็บ private key และวิธีผูกแท็กกับรถ เพราะ API ที่กำหนดไม่มีส่วนนี้ | เก็บไฟล์ใน `secrets/` แล้วผูกด้วยคำสั่งฝั่ง server | Phase 3 |
-| D5 | ลบรถแล้วลบประวัติด้วยหรือไม่ | ลบด้วย และให้ยืนยันก่อน | Phase 3 |
-| D6 | เก็บประวัตินานเท่าไร และเลือกช่วงได้ยาวสุดเท่าไร | เก็บ 90 วัน เลือกได้ครั้งละไม่เกิน 31 วัน | Phase 3 |
+| D4 | ที่เก็บ private key และวิธีผูกแท็กกับรถ เพราะ API ที่กำหนดไม่มีส่วนนี้ | **ตัดสินใจแล้ว (2026-12-23):** เก็บไฟล์ใน `secrets/` แล้วผูกด้วยคำสั่งฝั่ง server (`link-tag`) | Phase 3 |
+| D5 | ลบรถแล้วลบประวัติด้วยหรือไม่ | **ตัดสินใจแล้ว (2026-12-23):** ลบด้วย และให้ยืนยันก่อน | Phase 3 |
+| D6 | เก็บประวัตินานเท่าไร และเลือกช่วงได้ยาวสุดเท่าไร | **ตัดสินใจแล้ว (2026-12-23):** เก็บ 90 วัน เลือกได้ครั้งละไม่เกิน 31 วัน | Phase 3 |
 | D7 | collector ดึงข้อมูลถี่แค่ไหน | ทุก 15 นาที | Phase 4 |
 | D8 | วิธี login และที่ deploy | ยังไม่เสนอ รอผล Phase 5 | Phase 6 |

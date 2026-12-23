@@ -1,0 +1,154 @@
+// Command server runs the RodYuNai API.
+//
+//	server              run the API
+//	server link-tag     attach a tag to a vehicle
+//	server healthcheck  exit 0 when the API on this machine is healthy
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"rodyunai/backend/internal/location"
+	"rodyunai/backend/internal/platform/config"
+	"rodyunai/backend/internal/platform/database"
+	"rodyunai/backend/internal/vehicle"
+	"rodyunai/backend/migrations"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return serve(ctx)
+	}
+	switch args[0] {
+	case "link-tag":
+		return linkTag(ctx, args[1:])
+	case "healthcheck":
+		return healthcheck(ctx)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func openDatabase(ctx context.Context) (config.Config, *pgxpool.Pool, error) {
+	c, err := config.Load()
+	if err != nil {
+		return c, nil, err
+	}
+	pool, err := database.Open(ctx, c.DatabaseURL, c.DatabasePassword)
+	return c, pool, err
+}
+
+func serve(ctx context.Context) error {
+	c, pool, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := database.Migrate(ctx, pool, migrations.Files); err != nil {
+		return err
+	}
+	go deleteExpiredDaily(ctx, location.NewService(pool, vehicle.NewService(pool)))
+
+	// The collector arrives in Phase 4. Until then it has never succeeded.
+	neverFetched := func() time.Time { return time.Time{} }
+	server := &http.Server{
+		Addr:              c.HTTPAddr,
+		Handler:           newHandler(pool, c.AllowedOrigins, neverFetched),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+	slog.Info("API started", "address", c.HTTPAddr)
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return server.Shutdown(shutdown)
+}
+
+func deleteExpiredDaily(ctx context.Context, locations *location.Service) {
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		if deleted, err := locations.DeleteExpired(ctx, time.Now()); err != nil {
+			slog.Error("could not delete expired locations", "error", err)
+		} else if deleted > 0 {
+			slog.Info("deleted expired locations", "count", deleted)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func linkTag(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("link-tag", flag.ContinueOnError)
+	vehicleID := flags.String("vehicle", "", "vehicle id from GET /api/vehicles")
+	source := flags.String("source", "apple", "apple or google")
+	keyRef := flags.String("key-ref", "", "name of the key, not the key itself")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	_, pool, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := vehicle.NewService(pool).LinkTag(ctx, *vehicleID, *source, *keyRef); err != nil {
+		return err
+	}
+	fmt.Println("tag linked")
+	return nil
+}
+
+func healthcheck(ctx context.Context) error {
+	_, port, err := net.SplitHostPort(config.HTTPAddr())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/api/health", nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return errors.New("the API is not healthy")
+	}
+	return nil
+}

@@ -48,7 +48,7 @@ Phase rules:
 | Frontend libraries | React Router, Lucide icons, Fontsource Noto Sans Thai |
 | Frontend checks | Vitest, Testing Library, jsdom, ESLint, typescript-eslint |
 | Backend | Go Modular Monolith |
-| Database | PostgreSQL |
+| Database | PostgreSQL 18, pgx v5 driver |
 | Runtime | Docker |
 | Apple Find My | Macless-Haystack, run as a separate program |
 | Google Find Hub | GoogleFindMyTools, Phase 7 only |
@@ -63,7 +63,9 @@ The planned layout of all parts is in `PLANS.md`.
 - `docs/`: reference images.
 - `.claude/skills/`: project skills.
 - `frontend/`: web app. It uses mock data until Phase 5.
-- `backend/`: API and collector, planned for Phase 3.
+- `backend/`: Go API. The collector is planned for Phase 4.
+- `backend/migrations/`: SQL applied when the server starts. Add a new file for every schema change.
+- `compose.yaml`: API and PostgreSQL. `backend/compose.test.yaml`: throwaway database for tests.
 
 ## Location and UI Wording Rules
 
@@ -120,7 +122,16 @@ npm --prefix frontend run test
 npm --prefix frontend run build
 ```
 
-- The backend has no commands yet. Add them here in Phase 3.
+Run these from the repo root after backend changes. All must pass, and `gofmt` must print nothing:
+
+```powershell
+docker compose -f backend/compose.test.yaml up -d --wait
+gofmt -l backend
+go -C backend vet ./...
+go -C backend test ./...
+docker compose build api
+```
+
 - Write commands in documents and reports as PowerShell.
 - Report only results that were actually checked. Separate passed, failed, and not checked.
 - Do not change tests or disable lint rules to make checks pass.

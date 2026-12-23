@@ -2,7 +2,7 @@
 
 A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
 
-> Status: the website works with mock data. There is no backend yet, and the board has not been tested.
+> Status: the website works with mock data. The API and database work but are not connected to the website yet, and the board has not been tested.
 
 ![Desktop prototype](docs/prototype-desktop.png)
 
@@ -66,6 +66,31 @@ npm --prefix frontend run dev
 Open <http://127.0.0.1:5173>. Changes to vehicles are lost when the page reloads.
 
 Add `?mock=` to the URL to see other states: `empty`, `error`, `refresh-error`, `save-error`, or `slow`. For example, <http://127.0.0.1:5173/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error.
+
+### API and database
+
+This needs Docker. Create the database password once, in PowerShell 7. Git ignores the `secrets` folder.
+
+```powershell
+New-Item -ItemType Directory -Force secrets | Out-Null
+[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) |
+  Set-Content -NoNewline secrets/postgres_password
+```
+
+Do not run it again later: the existing database keeps the first password.
+
+```powershell
+docker compose up -d --build --wait
+Invoke-RestMethod http://127.0.0.1:8080/api/health
+```
+
+Only this computer can reach the API, and the database has no open port. `docker compose down` stops both and keeps the data.
+
+To attach a tag to a vehicle, use the id from `GET /api/vehicles` and the name of the key, never the key itself:
+
+```powershell
+docker compose exec api /server link-tag -vehicle <vehicle-id> -source apple -key-ref <key-name>
+```
 
 ## Documents
 
