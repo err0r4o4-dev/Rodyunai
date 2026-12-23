@@ -1,0 +1,73 @@
+# RodYuNai (รถอยู่ไหน)
+
+A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
+
+> Status: there is a prototype image and one board. There is no code yet, and the board has not been tested.
+
+![Desktop prototype](docs/prototype-desktop.png)
+
+This image is a prototype. [DESIGN.md](DESIGN.md) lists where the real app will differ.
+
+## How It Works
+
+1. An ESP32 on the vehicle broadcasts a Bluetooth signal.
+2. A passing Apple device hears the signal and sends an encrypted location to Apple Find My.
+3. Macless-Haystack fetches the reports from Apple.
+4. Our collector decrypts them and stores them in PostgreSQL.
+5. The website reads the API and shows "พบล่าสุดเมื่อ..." (last seen).
+
+Locations are estimates from passing devices. The board does not know its own location.
+Google Find Hub support comes later and uses a second board.
+
+## Pages
+
+- **แผนที่ (Map)**: a pin for every vehicle, accuracy circle, source, and navigation button.
+- **ประวัติ (History)**: sightings from today, the last 7 days, or a custom range.
+- **รถของฉัน (My vehicles)**: add, edit, and delete vehicles.
+- **ตั้งค่า (Settings)**: theme and server URL.
+
+## Hardware and Requirements
+
+| Item | Status |
+| --- | --- |
+| ESP32-WROOM-32 no. 1 (Apple) | Available, not tested |
+| USB cable that carries data | Check in Phase 0 |
+| Computer that can run Docker | Check before Phase 2 |
+| Apple ID with 2FA that can receive codes by SMS or on an Apple device | Prepared and entered by the owner |
+| Power supply and enclosure for the vehicle | Not chosen |
+| ESP32 no. 2 (Google) | Needed in Phase 7 |
+
+The project uses no SIM and no GPS module.
+
+## Limitations
+
+- This is not real-time. A location changes only when a participating device passes by and sends a report.
+- A vehicle parked where few people pass may have no new location for a long time.
+- Refresh reads the latest data from the server. It does not trigger a search for the vehicle.
+- The dashed line in the history connects sightings by time. It is not the actual route.
+- The system depends on Macless-Haystack, which is not an official Apple service. It may stop working when Apple changes its systems, and using it may affect the Apple ID.
+- Phones that stay near the vehicle may show an unknown tracker alert. This has not been tested.
+- The tag is not an anti-theft system. If it is removed or loses power, no new locations arrive.
+- Map tiles load from OpenStreetMap, so the tile provider can see which area is being viewed.
+
+## Privacy
+
+Use this only with your own vehicles. Private keys stay on the backend, and the system will not be exposed to the internet before login exists.
+
+## Getting Started
+
+There is no app to run yet. PowerShell commands will be added when code exists in Phase 1.
+
+## Documents
+
+- [AGENTS.md](AGENTS.md): working rules
+- [PLANS.md](PLANS.md): architecture, API, database, and phases (Thai)
+- [DESIGN.md](DESIGN.md): visual design and UI text
+- [Todo.md](Todo.md): task status (Thai)
+
+## External Projects
+
+- [Macless-Haystack](https://github.com/dchristl/macless-haystack) (AGPL-3.0)
+- [GoogleFindMyTools](https://github.com/leonboe1/GoogleFindMyTools) (GPL-3.0)
+
+Both run as separate programs. Their code is not copied into this repo.
