@@ -2,7 +2,7 @@
 
 A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
 
-> Status: the website works with mock data. The API and database work but are not connected to the website yet, and the first board passed the chip and flash check but does not run the tag firmware yet.
+> Status: the website works with mock data. The API and database work but are not connected to the website yet. The collector passes its tests but has not handled a real report yet. The first board runs the tag firmware, but its location accuracy has not been verified yet.
 
 ![Desktop prototype](docs/prototype-desktop.png)
 
@@ -91,6 +91,27 @@ To attach a tag to a vehicle, use the id from `GET /api/vehicles` and the name o
 ```powershell
 docker compose exec api /server link-tag -vehicle <vehicle-id> -source apple -key-ref <key-name>
 ```
+
+### Collector
+
+The collector asks Macless-Haystack for reports every 15 minutes, starting 2 minutes after the server starts. It sends nothing until a tag is linked.
+
+1. Copy the `.keys` file of the tag to `secrets/tags/<key-name>.keys`. Do not open it or paste its content anywhere.
+2. Start the API, then let Macless-Haystack join its network. Repeat the second command if that container is created again.
+
+   ```powershell
+   docker compose up -d --build --wait
+   docker network connect rodyunai_haystack rodyunai-haystack
+   ```
+
+3. Link the tag with the `link-tag` command above. Only reports from after this moment are saved.
+4. Check the result. The log shows counts only, never places or keys.
+
+   ```powershell
+   docker compose logs api --tail 20
+   ```
+
+Before `docker compose down`, run `docker network disconnect rodyunai_haystack rodyunai-haystack`. To turn the collector off, set `$env:HAYSTACK_URL = ""` before `docker compose up`.
 
 ## Documents
 

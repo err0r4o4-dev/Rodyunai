@@ -14,12 +14,22 @@ type Config struct {
 	AllowedOrigins   []string
 	DatabaseURL      string
 	DatabasePassword string
+	HaystackURL      string // empty turns the collector off
+	TagKeysDir       string
 }
 
 func Load() (Config, error) {
-	c := Config{HTTPAddr: HTTPAddr(), DatabaseURL: os.Getenv("DATABASE_URL")}
+	c := Config{
+		HTTPAddr:    HTTPAddr(),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		HaystackURL: os.Getenv("HAYSTACK_URL"),
+		TagKeysDir:  os.Getenv("TAG_KEYS_DIR"),
+	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is not set")
+	}
+	if c.HaystackURL != "" && c.TagKeysDir == "" {
+		return Config{}, errors.New("TAG_KEYS_DIR is not set")
 	}
 	for origin := range strings.SplitSeq(os.Getenv("ALLOWED_ORIGINS"), ",") {
 		if origin = strings.TrimSpace(origin); origin != "" {

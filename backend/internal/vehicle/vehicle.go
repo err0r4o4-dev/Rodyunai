@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -30,6 +31,14 @@ type Input struct {
 // Patch changes only the fields that are not nil.
 type Patch struct {
 	Name, Type, Color *string
+}
+
+// Tag is a tracker on a vehicle. It is for the backend only and has no JSON form.
+type Tag struct {
+	ID        string
+	VehicleID string
+	KeyRef    string // the name of a key, never the key itself
+	LinkedAt  time.Time
 }
 
 const maxNameLength = 60
@@ -97,6 +106,11 @@ func (s *Service) LinkTag(ctx context.Context, vehicleID, source, keyRef string)
 		return err
 	}
 	return s.repo.linkTag(ctx, vehicleID, source, keyRef)
+}
+
+// Tags lists the tags of one source.
+func (s *Service) Tags(ctx context.Context, source string) ([]Tag, error) {
+	return s.repo.tags(ctx, source)
 }
 
 // clean trims the name and validates every field that is not nil.

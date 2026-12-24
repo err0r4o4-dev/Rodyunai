@@ -29,7 +29,7 @@ backend/
   cmd/server/          จุดเริ่มโปรแกรม
   internal/vehicle/    รถและแท็ก
   internal/location/   ตำแหน่งและประวัติ
-  internal/collector/  ดึง ถอดรหัส บันทึก (Phase 4)
+  internal/collector/  ดึง ถอดรหัส บันทึก
   internal/platform/   config, database, http, error กลาง
   migrations/
 compose.yaml           API และ PostgreSQL
@@ -75,7 +75,7 @@ type Location = {
 - `latest` เลือก `seenAt` ใหม่ที่สุดจากทุก `source`
 - error เป็น `{ "error": { "code": "...", "message": "..." } }` ใช้ 400 ข้อมูลไม่ถูกต้อง, 404 ไม่พบรถ, 500 ระบบผิดพลาด, 503 `/api/health` เมื่อ database ใช้ไม่ได้, 403 เมื่อเว็บนอก `ALLOWED_ORIGINS` สั่งแก้ข้อมูล
 - POST และ PATCH ไม่รับ field ที่ไม่รู้จักหรือ `null`, ชื่อรถยาว 1-60 ตัวอักษร
-- `/api/health` คืน `{ "status": "ok", "collectorLastSuccessAt": ISO หรือ null }` เป็น `null` จนกว่าจะมี collector และ API ยังนับว่าปกติแม้ collector ล่ม
+- `/api/health` คืน `{ "status": "ok", "collectorLastSuccessAt": ISO หรือ null }` เป็นเวลาที่ดึงครบทุกแท็กโดยไม่มี error ครั้งล่าสุด เป็น `null` เมื่อยังไม่เคยสำเร็จตั้งแต่เปิด server และ API ยังนับว่าปกติแม้ collector ล่ม
 - "วันนี้" คิดตาม `Asia/Bangkok` และ frontend แปลงเป็น `from`/`to`
 
 ## Database
@@ -153,7 +153,10 @@ type Location = {
 ### กติกาของ collector
 
 - `seenAt` มาจากเวลาใน payload และ `source` เป็น `apple`
-- ทิ้งเฉพาะรายงานที่ `id` ไม่ตรง ถอดรหัสไม่ได้ หรือพิกัดเกินช่วง โดยไม่ทำให้รายงานอื่นเสีย
+- ทิ้งเฉพาะรายงานที่ `id` ไม่ตรง ถอดรหัสไม่ได้ พิกัดเกินช่วง เวลาล้ำอนาคตเกิน 10 นาที หรือเกิดก่อนผูกแท็กกับรถ โดยไม่ทำให้รายงานอื่นเสีย
+- เหตุที่ทิ้งรายงานก่อนผูกแท็ก: ถ้าย้ายบอร์ดไปรถอีกคัน ตำแหน่ง 7 วันก่อนหน้าเป็นของรถคันเดิม การรัน `link-tag` ซ้ำจึงเริ่มนับใหม่
+- key อยู่ที่ `secrets/tags/<key-ref>.keys` ใช้รูปแบบไฟล์ `PREFIX.keys` ของ `generate_keys.py` และมี private key ได้ 1 ตัวต่อไฟล์
+- collector เรียก Macless-Haystack ผ่าน Docker network `rodyunai_haystack` ตั้ง `HAYSTACK_URL` เป็นค่าว่างเพื่อปิด และถ้ายังไม่ผูกแท็กจะไม่ส่งคำขอ
 - log เฉพาะ id ของแท็ก จำนวน ระยะเวลา และชนิดของ error ห้าม log request, `payload`, key หรือพิกัด
 - 501 ติดต่อกันหลายรอบให้เตือนเจ้าของตรวจการลงทะเบียน ห้ามลองซ้ำถี่ๆ
 

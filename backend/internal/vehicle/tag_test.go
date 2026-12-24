@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"rodyunai/backend/internal/platform/apperr"
 	"rodyunai/backend/internal/platform/database/dbtest"
@@ -52,6 +53,12 @@ func TestLinkTag(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tags`).Scan(&count); err != nil || count != 2 {
 		t.Errorf("tags = %d, err = %v, want 2", count, err)
+	}
+
+	tags, err := service.Tags(ctx, "apple")
+	if err != nil || len(tags) != 1 || tags[0].VehicleID != second || tags[0].KeyRef != "tag-2" ||
+		tags[0].ID == "" || time.Since(tags[0].LinkedAt).Abs() > time.Hour {
+		t.Errorf("Tags = %+v, err = %v, want only tag-2 on the second vehicle", tags, err)
 	}
 
 	for name, args := range map[string][3]string{

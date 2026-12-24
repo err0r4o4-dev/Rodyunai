@@ -76,3 +76,12 @@ func (r repository) linkTag(ctx context.Context, vehicleID, source, keyRef strin
 		return err
 	})
 }
+
+func (r repository) tags(ctx context.Context, source string) ([]Tag, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id::text, vehicle_id::text, key_ref, created_at
+		FROM tags WHERE source = $1 ORDER BY created_at, id`, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Tag])
+}

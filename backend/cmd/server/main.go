@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"rodyunai/backend/internal/collector"
 	"rodyunai/backend/internal/location"
 	"rodyunai/backend/internal/platform/config"
 	"rodyunai/backend/internal/platform/database"
@@ -68,13 +69,19 @@ func serve(ctx context.Context) error {
 	if err := database.Migrate(ctx, pool, migrations.Files); err != nil {
 		return err
 	}
-	go deleteExpiredDaily(ctx, location.NewService(pool, vehicle.NewService(pool)))
+	vehicles := vehicle.NewService(pool)
+	locations := location.NewService(pool, vehicles)
+	go deleteExpiredDaily(ctx, locations)
 
-	// The collector arrives in Phase 4. Until then it has never succeeded.
-	neverFetched := func() time.Time { return time.Time{} }
+	reports := collector.New(c.HaystackURL, c.TagKeysDir, vehicles, locations)
+	if c.HaystackURL == "" {
+		slog.Info("the collector is off because HAYSTACK_URL is not set")
+	} else {
+		go reports.Run(ctx)
+	}
 	server := &http.Server{
 		Addr:              c.HTTPAddr,
-		Handler:           newHandler(pool, c.AllowedOrigins, neverFetched),
+		Handler:           newHandler(pool, c.AllowedOrigins, reports.LastSuccess),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
