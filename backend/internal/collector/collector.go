@@ -5,8 +5,10 @@ package collector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -47,6 +49,7 @@ type Collector struct {
 	loadKey     func(ref string) (Key, error)
 	fetch       func(ctx context.Context, id string) ([]report, error)
 	gap         time.Duration
+	failedTag   string       // the tag whose fetch failed last, used only by cycle
 	lastSuccess atomic.Int64 // Unix milliseconds, 0 for never
 }
 
@@ -105,18 +108,27 @@ func (c *Collector) Run(ctx context.Context) {
 // cycle collects every tag once. It stops at the first endpoint error, because the next
 // tag would most likely fail too. fetched reports whether the endpoint was asked.
 func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
-	listing, cancel := context.WithTimeout(ctx, databaseTimeout)
-	tags, err := c.tags.Tags(listing, source)
-	cancel()
+	defer func() {
+		if v := recover(); v != nil { // the API must keep running
+			slog.Error("the collector panicked", "type", fmt.Sprintf("%T", v))
+			problems = errors.New("the collector panicked")
+		}
+	}()
+	tags, err := c.list(ctx)
 	if err != nil {
 		slog.Error("could not list the tags", "error", err)
 		return false, err
 	}
+	// Start after the tag that failed last time, so that it cannot block the others.
+	if i := slices.IndexFunc(tags, func(t vehicle.Tag) bool { return t.ID == c.failedTag }); i >= 0 {
+		tags = slices.Concat(tags[i+1:], tags[:i+1])
+	}
+	c.failedTag = ""
+
+	keys, problems := c.loadKeys(tags)
 	for _, tag := range tags {
-		key, err := c.loadKey(tag.KeyRef)
-		if err != nil {
-			slog.Error("could not load the key of a tag", "tag", tag.ID, "error", err)
-			problems = errors.Join(problems, err)
+		key, ok := keys[tag.ID]
+		if !ok {
 			continue
 		}
 		if fetched && !sleep(ctx, c.gap) {
@@ -129,7 +141,19 @@ func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
 			if ctx.Err() == nil {
 				slog.Error("could not fetch reports", "tag", tag.ID, "duration", time.Since(started), "error", err)
 			}
+			c.failedTag = tag.ID
 			return fetched, errors.Join(problems, err)
+		}
+		// Linking a tag again gives it a new id, and fetching can take over a minute.
+		current, err := c.list(ctx)
+		if err != nil {
+			slog.Error("could not list the tags", "error", err)
+			problems = errors.Join(problems, err)
+			continue
+		}
+		if !slices.ContainsFunc(current, func(t vehicle.Tag) bool { return t.ID == tag.ID }) {
+			slog.Info("skipped a tag that was moved or removed", "tag", tag.ID)
+			continue
 		}
 		problems = errors.Join(problems, c.save(ctx, tag, key, reports, started))
 	}
@@ -137,6 +161,37 @@ func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
 		c.lastSuccess.Store(time.Now().UnixMilli())
 	}
 	return fetched, problems
+}
+
+func (c *Collector) list(ctx context.Context) ([]vehicle.Tag, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	return c.tags.Tags(ctx, source)
+}
+
+// loadKeys returns the usable keys by tag id. When two tags share a key, neither is
+// used: there is no way to tell which vehicle a report belongs to.
+func (c *Collector) loadKeys(tags []vehicle.Tag) (map[string]Key, error) {
+	keys, uses := map[string]Key{}, map[string]int{}
+	var problems error
+	for _, tag := range tags {
+		key, err := c.loadKey(tag.KeyRef)
+		if err != nil {
+			slog.Error("could not load the key of a tag", "tag", tag.ID, "error", err)
+			problems = errors.Join(problems, err)
+			continue
+		}
+		keys[tag.ID] = key
+		uses[key.ID()]++
+	}
+	for tagID, key := range keys {
+		if uses[key.ID()] > 1 {
+			slog.Error("skipped a tag because another tag has the same key", "tag", tagID)
+			problems = errors.Join(problems, errors.New("two tags have the same key"))
+			delete(keys, tagID)
+		}
+	}
+	return keys, problems
 }
 
 func (c *Collector) save(ctx context.Context, tag vehicle.Tag, key Key, reports []report, started time.Time) error {

@@ -210,9 +210,15 @@ func (f fakeLocations) Save(context.Context, location.Location) (bool, error) {
 
 // newFake builds a collector without a network or database, for tests with a fake clock.
 func newFake(t *testing.T, tags int, fetch func() ([]report, error)) *Collector {
-	key := mustKey(t, vectorKey)
-	c := New("", "", make(fakeTags, tags), fakeLocations{})
-	c.loadKey = func(string) (Key, error) { return key, nil }
+	list, keys := make(fakeTags, tags), map[string]Key{}
+	for i := range list {
+		ref := fmt.Sprint("tag-", i)
+		list[i] = vehicle.Tag{ID: ref, KeyRef: ref}
+		keys[ref], _ = newKey(t)
+	}
+	keys["tag-0"] = mustKey(t, vectorKey)
+	c := New("", "", list, fakeLocations{})
+	c.loadKey = func(ref string) (Key, error) { return keys[ref], nil }
 	c.fetch = func(context.Context, string) ([]report, error) { return fetch() }
 	return c
 }
@@ -334,5 +340,86 @@ func TestDatabaseErrorDoesNotSlowTheSchedule(t *testing.T) {
 	var failure *fetchError
 	if err == nil || errors.As(err, &failure) || !c.LastSuccess().IsZero() {
 		t.Errorf("err = %v, want an error that is not from the endpoint", err)
+	}
+}
+
+func TestAFailingTagDoesNotBlockTheOthers(t *testing.T) {
+	captureLogs(t)
+	c := newFake(t, 3, nil)
+	c.gap = 0
+	names := map[string]string{}
+	for _, tag := range c.tags.(fakeTags) {
+		key, _ := c.loadKey(tag.KeyRef)
+		names[key.ID()] = tag.ID
+	}
+	var asked []string
+	c.fetch = func(_ context.Context, id string) ([]report, error) {
+		asked = append(asked, names[id])
+		if names[id] == "tag-0" {
+			return nil, &fetchError{reason: "timeout"}
+		}
+		return nil, nil
+	}
+	for range 3 {
+		_, _ = c.cycle(t.Context())
+	}
+	if want := []string{"tag-0", "tag-1", "tag-2", "tag-0", "tag-1", "tag-2", "tag-0"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %v, want %v", asked, want)
+	}
+}
+
+func TestSharedKeyIsNotCollected(t *testing.T) {
+	captureLogs(t)
+	fetched := 0
+	c := newFake(t, 3, func() ([]report, error) { fetched++; return nil, nil })
+	c.gap = 0
+	load := c.loadKey
+	c.loadKey = func(ref string) (Key, error) {
+		if ref == "tag-2" {
+			ref = "tag-0" // the same key file under another name
+		}
+		return load(ref)
+	}
+	if _, err := c.cycle(t.Context()); err == nil || fetched != 1 || !c.LastSuccess().IsZero() {
+		t.Errorf("err = %v, calls = %d, want an error and only the tag with its own key", err, fetched)
+	}
+}
+
+type savedLocations struct{ count int }
+
+func (s *savedLocations) Save(context.Context, location.Location) (bool, error) {
+	s.count++
+	return true, nil
+}
+
+func TestTagMovedDuringFetchIsNotSaved(t *testing.T) {
+	captureLogs(t)
+	saved := &savedLocations{}
+	c := newFake(t, 1, nil)
+	c.locations = saved
+	moved := false
+	c.fetch = func(context.Context, string) ([]report, error) {
+		if moved {
+			c.tags = fakeTags{{ID: "new-link", KeyRef: "tag-0"}}
+		}
+		return []report{{vectorID, vector88}}, nil
+	}
+	if _, err := c.cycle(t.Context()); err != nil || saved.count != 1 {
+		t.Fatalf("before the move: err = %v, saved = %d, want 1", err, saved.count)
+	}
+	moved = true
+	if _, err := c.cycle(t.Context()); err != nil || saved.count != 1 {
+		t.Errorf("after the move: err = %v, saved = %d, want nothing new", err, saved.count)
+	}
+}
+
+func TestPanicDoesNotStopTheServer(t *testing.T) {
+	logs := captureLogs(t)
+	c := newFake(t, 1, func() ([]report, error) { panic("private detail") })
+	if _, err := c.cycle(t.Context()); err == nil || !c.LastSuccess().IsZero() {
+		t.Errorf("err = %v, want an error", err)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || strings.Contains(logs.String(), "private detail") {
+		t.Errorf("want an error in the log without the panic value: %s", logs)
 	}
 }
