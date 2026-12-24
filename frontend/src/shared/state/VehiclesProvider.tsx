@@ -14,8 +14,8 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
   const [chosenId, setChosenId] = useState<string | null>(null)
   // A response is ignored when a newer load or a mutation started after it.
   const version = useRef(0)
-  // Changes when a session ends, so a late save cannot touch the data of the next one.
-  const session = useRef(0)
+  // A new object for every session, so a late save cannot touch the data of the next one.
+  const session = useRef<object | null>(null)
 
   // Vehicles of an earlier session or server must not show up again.
   const [loadedFor, setLoadedFor] = useState(sessionId)
@@ -48,12 +48,13 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!signedIn) return
+    session.current = {}
     // State is only set after the request settles.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
     return () => {
       version.current += 1
-      session.current += 1
+      session.current = null
     }
   }, [load, signedIn, sessionId])
 
@@ -67,11 +68,21 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
     [loading, load],
   )
 
+  /** Reports whether a change belongs to an earlier session. The server may be the same one. */
+  const isLate = useCallback(
+    (started: object | null) => {
+      if (started === session.current) return false
+      if (session.current) void load()
+      return true
+    },
+    [load],
+  )
+
   const save = useCallback(
     async (input: VehicleInput, id?: string) => {
       const started = session.current
       const saved = id ? await api.updateVehicle(id, input) : await api.createVehicle(input)
-      if (started !== session.current) return
+      if (isLate(started)) return
       version.current += 1
       setLoading(false)
       setVehicles((items) =>
@@ -80,19 +91,19 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
           : [...(items ?? []), { ...saved, latest: null }],
       )
     },
-    [api],
+    [api, isLate],
   )
 
   const remove = useCallback(
     async (id: string) => {
       const started = session.current
       await api.deleteVehicle(id)
-      if (started !== session.current) return
+      if (isLate(started)) return
       version.current += 1
       setLoading(false)
       setVehicles((items) => (items ?? []).filter((item) => item.id !== id))
     },
-    [api],
+    [api, isLate],
   )
 
   const visible = signedIn ? vehicles : null

@@ -421,6 +421,40 @@ describe('server connection', () => {
     expect(screen.queryByText('รถจากเซิร์ฟเวอร์เก่า')).toBeNull()
   })
 
+  it('loads again when a delete finishes after reconnecting', async () => {
+    const good = createMockClient('normal', 0)
+    let finish: () => void = () => {}
+    const deleteVehicle: ApiClient['deleteVehicle'] = (id) =>
+      new Promise((resolve) => (finish = () => resolve(good.deleteVehicle(id))))
+    const { user } = open('/vehicles', { ...good, deleteVehicle })
+    await user.click(await screen.findByRole('button', { name: 'ลบ รถยนต์' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'ลบ รถยนต์?' })).getByRole('button', { name: 'ลบ' }))
+    await user.click(screen.getByRole('link', { name: 'ตั้งค่า', hidden: true }))
+    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
+    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
+    await screen.findByText('เชื่อมต่อแล้ว')
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
+    await act(async () => finish())
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull())
+    expect(screen.getByRole('heading', { name: 'จักรยาน' })).toBeVisible()
+  })
+
+  it('does not lose a login that finishes after reconnecting', async () => {
+    const good = createMockClient('signed-out', 0)
+    let finish: () => void = () => {}
+    const login: ApiClient['login'] = (password) =>
+      new Promise((resolve) => (finish = () => resolve(good.login(password))))
+    const { user } = open('/vehicles', { ...good, login })
+    await user.type(await screen.findByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
+    await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
+    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
+    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
+    await screen.findByText('เชื่อมต่อแล้ว')
+    await act(async () => finish())
+    expect(await screen.findByRole('button', { name: 'ออกจากระบบ' })).toBeVisible()
+  })
+
   it('does not keep vehicles of the old server when the new one fails to load', async () => {
     const good = createMockClient('normal', 0)
     const listVehicles = vi.fn(good.listVehicles)

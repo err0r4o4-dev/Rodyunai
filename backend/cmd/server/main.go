@@ -80,7 +80,7 @@ func serve(ctx context.Context) error {
 	logins := auth.New(pool, c.PublicURL, c.WebURL, auth.Google(c.Google))
 	go deleteExpiredDaily(ctx, locations, logins)
 
-	reports := collector.New(c.HaystackURL, c.TagKeysDir, vehicles, locations)
+	reports := collector.New(c.HaystackURL, c.TagKeys, vehicles, locations)
 	if c.HaystackURL == "" {
 		slog.Info("the collector is off")
 	} else {

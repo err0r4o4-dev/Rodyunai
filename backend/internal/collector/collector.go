@@ -53,12 +53,12 @@ type Collector struct {
 	lastSuccess atomic.Int64 // Unix milliseconds, 0 for never
 }
 
-// New builds a collector. keyDir holds one <key-ref>.keys file for each tag.
-func New(url, keyDir string, tags Tags, locations Locations) *Collector {
+// New builds a collector. tagKeys holds the private keys as "name:key,name:key".
+func New(url, tagKeys string, tags Tags, locations Locations) *Collector {
 	return &Collector{
 		tags:      tags,
 		locations: locations,
-		loadKey:   func(ref string) (Key, error) { return loadKey(keyDir, ref) },
+		loadKey:   func(ref string) (Key, error) { return findKey(tagKeys, ref) },
 		fetch:     newClient(url).fetch,
 		gap:       tagGap,
 	}

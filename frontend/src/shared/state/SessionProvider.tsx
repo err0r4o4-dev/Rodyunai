@@ -47,21 +47,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const current = version.current
       await api.login(password)
       const { authenticated, googleEnabled } = await api.getSession()
-      if (current !== version.current) return
+      // The server may have changed meanwhile, so only a new answer is right.
+      if (current !== version.current) return load()
       if (!authenticated) throw new CookieError('The browser did not keep the session cookie')
       version.current += 1
       setKnown((old) => signedIn(old, googleEnabled))
     },
-    [api],
+    [api, load],
   )
 
   const signOut = useCallback(async () => {
     const current = version.current
     await api.logout()
-    if (current !== version.current) return
+    if (current !== version.current) return load()
     version.current += 1
     setKnown((old) => ({ ...old, status: 'signed-out' }))
-  }, [api])
+  }, [api, load])
 
   const value = useMemo(() => ({ ...known, check, signIn, signOut }), [known, check, signIn, signOut])
   return <SessionContext value={value}>{children}</SessionContext>

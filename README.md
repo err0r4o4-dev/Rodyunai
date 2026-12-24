@@ -72,15 +72,18 @@ To see the website with made-up data, add `?mock=normal` to the URL. This works 
 
 ### API and database
 
-This needs Docker. Create the database password once, in PowerShell 7. Git ignores the `secrets` folder.
+This needs Docker. All secrets are in `.env`, which Git ignores. Create it once from the example, and put a long random value of letters and digits in `POSTGRES_PASSWORD`.
 
 ```powershell
-New-Item -ItemType Directory -Force secrets | Out-Null
-[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) |
-  Set-Content -NoNewline secrets/postgres_password
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-Do not run it again later: the existing database keeps the first password.
+Do not change `POSTGRES_PASSWORD` later: the existing database keeps the first one. After any other change in `.env`, run `docker compose up -d`. A restart is not enough.
+
+When moving an installation that kept its secrets in `secrets/`, reuse the existing database password. In `TAG_KEYS`, use the exact name the tag was linked with, which is the name of its `.keys` file without the ending. Linking the tag again under a new name skips reports from before that moment. Once new locations arrive, decide whether to keep the old files as a backup outside the project or delete them.
+
+`docker compose config` and `docker inspect` print these values, so do not share their output.
 
 ```powershell
 docker compose up -d --build --wait
@@ -105,18 +108,10 @@ Google login is optional and uses one Gmail account:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, fill in the OAuth consent screen, and add your Gmail account as a test user.
 2. Create an OAuth client of type "Web application" with the redirect URI `http://127.0.0.1:8081/api/auth/google/callback`.
-3. Save the three values as files. Git ignores this folder. Do not paste the values anywhere else.
+3. Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_ALLOWED_EMAIL` in `.env`. Do not paste the values anywhere else.
+4. Run `docker compose up -d`. The login page now shows "เข้าสู่ระบบด้วย Google".
 
-   ```powershell
-   New-Item -ItemType Directory -Force secrets/google | Out-Null
-   Read-Host "Client ID" | Set-Content -NoNewline secrets/google/client_id
-   Read-Host "Client secret" -MaskInput | Set-Content -NoNewline secrets/google/client_secret
-   Read-Host "Gmail address" | Set-Content -NoNewline secrets/google/allowed_email
-   ```
-
-4. Run `docker compose restart api`. The login page now shows "เข้าสู่ระบบด้วย Google".
-
-To turn it off, delete the three files and restart the API. Changing the account does not end open sessions; setting the password again does.
+To turn it off, empty the three values and run `docker compose up -d`. Changing the account does not end open sessions; setting the password again does.
 
 ### Tags
 
@@ -131,7 +126,7 @@ docker compose exec api /server link-tag -vehicle <vehicle-id> -source apple -ke
 
 The collector asks Macless-Haystack for reports every 15 minutes, starting 2 minutes after the server starts. It sends nothing until a tag is linked.
 
-1. Create the folder with `New-Item -ItemType Directory -Force secrets/tags`, then copy the `.keys` file of the tag to `secrets/tags/<key-name>.keys`. Do not open it or paste its content anywhere.
+1. Put the value after `Private key:` in the `.keys` file of the tag into `TAG_KEYS` in `.env`, as `<key-name>:<private key>`. Separate several tags with commas. Do not paste it anywhere else.
 2. Start the API, then let Macless-Haystack join its network. Repeat the second command after every `docker compose down`, or if that container is created again.
 
    ```powershell
@@ -150,12 +145,7 @@ Before `docker compose down`, run `docker network disconnect rodyunai_haystack r
 
 After errors the collector waits longer, up to 6 hours. Once the cause is fixed, `docker compose restart api` makes it try again in 2 minutes.
 
-To turn the collector off, run the commands below and check that the log says `the collector is off`. The setting lasts only for that terminal, so set it again before every `docker compose up`.
-
-```powershell
-$env:HAYSTACK_URL = "off"
-docker compose up -d
-```
+To turn the collector off, add `HAYSTACK_URL='off'` to `.env`, run `docker compose up -d`, and check that the log says `the collector is off`. Remove the line to turn it on again.
 
 ## Documents
 

@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -94,7 +92,7 @@ func TestCollect(t *testing.T) {
 	pool := dbtest.New(t)
 	vehicles := vehicle.NewService(pool)
 	locations := location.NewService(pool, vehicles)
-	dir := t.TempDir()
+	var tagKeys []string
 
 	reports := map[string][]report{}
 	down := false
@@ -129,9 +127,7 @@ func TestCollect(t *testing.T) {
 			t.Fatal(err)
 		}
 		key, encoded := newKey(t)
-		if err := os.WriteFile(filepath.Join(dir, name+".keys"), []byte("Private key: "+encoded+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		tagKeys = append(tagKeys, name+":"+encoded)
 		at := func(lat float64, seenAt time.Time) report {
 			return report{key.ID(), seal(t, key, lat, lng, seenAt)}
 		}
@@ -149,7 +145,7 @@ func TestCollect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := New(server.URL, dir, vehicles, locations)
+	c := New(server.URL, strings.Join(tagKeys, ","), vehicles, locations)
 	c.gap = 0
 	if !c.LastSuccess().IsZero() {
 		t.Error("LastSuccess is set before the first cycle")
@@ -264,7 +260,7 @@ func TestBackoffSurvivesOtherErrors(t *testing.T) {
 		c.loadKey = func(ref string) (Key, error) {
 			at = append(at, time.Since(start)/time.Minute)
 			if len(at) == 3 {
-				return Key{}, errors.New("no key file")
+				return Key{}, errors.New("no key")
 			}
 			return load(ref)
 		}
@@ -323,7 +319,7 @@ func TestCycleWithoutAUsableTag(t *testing.T) {
 	load, loads := c.loadKey, 0
 	c.loadKey = func(ref string) (Key, error) {
 		if loads++; loads == 1 {
-			return Key{}, errors.New("no key file")
+			return Key{}, errors.New("no key")
 		}
 		return load(ref)
 	}
@@ -376,7 +372,7 @@ func TestSharedKeyIsNotCollected(t *testing.T) {
 	load := c.loadKey
 	c.loadKey = func(ref string) (Key, error) {
 		if ref == "tag-2" {
-			ref = "tag-0" // the same key file under another name
+			ref = "tag-0" // the same key under another name
 		}
 		return load(ref)
 	}

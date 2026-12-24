@@ -10,9 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math/big"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -56,29 +54,18 @@ func parseKey(encoded string) (Key, error) {
 	return Key{d, base64.StdEncoding.EncodeToString(hash[:])}, nil
 }
 
-// loadKey reads <dir>/<ref>.keys, the format that generate_keys.py writes. Its errors
-// do not contain the name or the content of the file.
-func loadKey(dir, ref string) (Key, error) {
-	file, err := os.OpenInRoot(dir, ref+".keys")
-	if errors.Is(err, fs.ErrNotExist) {
-		return Key{}, errors.New("the key file does not exist")
-	}
-	if err != nil {
-		return Key{}, errors.New("the key file cannot be opened")
-	}
-	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, 64<<10))
-	if err != nil {
-		return Key{}, errors.New("the key file cannot be read")
-	}
+// findKey picks one key from TAG_KEYS, which looks like "name:key,name:key". Its errors
+// contain neither the name nor the key.
+func findKey(tagKeys, ref string) (Key, error) {
 	var found []string
-	for line := range strings.Lines(string(content)) {
-		if value, ok := strings.CutPrefix(line, "Private key:"); ok {
+	for entry := range strings.SplitSeq(tagKeys, ",") {
+		name, value, _ := strings.Cut(entry, ":")
+		if strings.TrimSpace(name) == ref {
 			found = append(found, strings.TrimSpace(value))
 		}
 	}
 	if len(found) != 1 {
-		return Key{}, errors.New("the key file must contain exactly one private key")
+		return Key{}, errors.New("TAG_KEYS must contain the name of this tag exactly once")
 	}
 	return parseKey(found[0])
 }

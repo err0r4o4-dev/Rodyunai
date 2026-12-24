@@ -9,7 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,7 +22,7 @@ type Config struct {
 	DatabaseURL      string
 	DatabasePassword string
 	HaystackURL      string // empty turns the collector off
-	TagKeysDir       string
+	TagKeys          string // name:key pairs, read by the collector
 }
 
 // GoogleLogin is empty when signing in with Google is off.
@@ -33,7 +33,10 @@ func Load() (Config, error) {
 		HTTPAddr:    HTTPAddr(),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		HaystackURL: os.Getenv("HAYSTACK_URL"),
-		TagKeysDir:  os.Getenv("TAG_KEYS_DIR"),
+		TagKeys:     os.Getenv("TAG_KEYS"),
+		Google:      googleLogin(),
+
+		DatabasePassword: os.Getenv("DATABASE_PASSWORD"),
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is not set")
@@ -46,15 +49,11 @@ func Load() (Config, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return Config{}, errors.New("HAYSTACK_URL must be an http or https URL, or off")
 		}
-		if c.TagKeysDir == "" {
-			return Config{}, errors.New("TAG_KEYS_DIR is not set")
-		}
 	}
 	for origin := range strings.SplitSeq(os.Getenv("ALLOWED_ORIGINS"), ",") {
 		if origin = strings.TrimSpace(origin); origin != "" {
-			u, err := url.Parse(origin)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Scheme+"://"+u.Host != origin {
-				return Config{}, errors.New("ALLOWED_ORIGINS must list origins like https://example.com, without a trailing slash")
+			if !isSite(origin) || origin != strings.ToLower(origin) {
+				return Config{}, errors.New("ALLOWED_ORIGINS must list lowercase origins like https://example.com, without a trailing slash")
 			}
 			c.AllowedOrigins = append(c.AllowedOrigins, origin)
 		}
@@ -66,15 +65,8 @@ func Load() (Config, error) {
 	if c.WebURL, err = siteURL("WEB_URL"); err != nil {
 		return Config{}, err
 	}
-	if dir := os.Getenv("GOOGLE_LOGIN_DIR"); dir != "" {
-		c.Google = googleLogin(dir)
-	}
-	if path := os.Getenv("DATABASE_PASSWORD_FILE"); path != "" {
-		password, err := os.ReadFile(path)
-		if err != nil {
-			return Config{}, fmt.Errorf("read DATABASE_PASSWORD_FILE: %w", err)
-		}
-		c.DatabasePassword = strings.TrimRight(string(password), "\r\n")
+	if c.WebURL != c.PublicURL && !slices.Contains(c.AllowedOrigins, c.WebURL) {
+		return Config{}, errors.New("ALLOWED_ORIGINS must contain WEB_URL, or the website cannot read the API")
 	}
 	return c, nil
 }
@@ -82,45 +74,45 @@ func Load() (Config, error) {
 // HTTPAddr defaults to loopback so that nothing is exposed by accident.
 func HTTPAddr() string { return cmp.Or(os.Getenv("HTTP_ADDR"), "127.0.0.1:8080") }
 
-// siteURL reads a URL without a path. Plain HTTP is only for this machine, because
-// passwords and session cookies travel over it.
 func siteURL(name string) (string, error) {
-	u, err := url.Parse(strings.TrimSuffix(os.Getenv(name), "/"))
-	if err == nil && u.Host != "" && *u == (url.URL{Scheme: u.Scheme, Host: u.Host}) {
-		host := u.Hostname()
-		local := host == "localhost" || net.ParseIP(host).IsLoopback()
-		if u.Scheme == "https" || u.Scheme == "http" && local {
-			return u.String(), nil
-		}
+	if site := strings.TrimSuffix(os.Getenv(name), "/"); isSite(site) {
+		return site, nil
 	}
 	return "", fmt.Errorf("%s must look like https://example.com, or http://127.0.0.1:8081 on this machine", name)
 }
 
-// googleLogin reads one value per file. A mistake here turns Google login off instead of
+// isSite accepts a URL without a path. Plain HTTP is only for this machine, because
+// passwords and session cookies travel over it.
+func isSite(text string) bool {
+	u, err := url.Parse(text)
+	if err != nil || u.Host == "" || u.Scheme+"://"+u.Host != text {
+		return false
+	}
+	host := u.Hostname()
+	return u.Scheme == "https" || u.Scheme == "http" && (host == "localhost" || net.ParseIP(host).IsLoopback())
+}
+
+// googleLogin reads the three values. A mistake here turns Google login off instead of
 // stopping the API, because the password still works.
-func googleLogin(dir string) GoogleLogin {
+func googleLogin() GoogleLogin {
 	var values [3]string
 	found := 0
-	for i, name := range []string{"client_id", "client_secret", "allowed_email"} {
-		content, err := os.ReadFile(filepath.Join(dir, name))
-		values[i] = strings.TrimSpace(string(content))
-		if err == nil && values[i] != "" {
+	for i, name := range []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_ALLOWED_EMAIL"} {
+		if values[i] = strings.TrimSpace(os.Getenv(name)); values[i] != "" {
 			found++
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("could not read a Google login file", "file", name)
 		}
 	}
 	if found == 0 {
 		return GoogleLogin{}
 	}
 	if found < len(values) {
-		slog.Warn("Google login is off: it needs client_id, client_secret, and allowed_email")
+		slog.Warn("Google login is off: it needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_ALLOWED_EMAIL")
 		return GoogleLogin{}
 	}
 	// Google vouches only for addresses it runs itself.
 	name, ok := strings.CutSuffix(strings.ToLower(values[2]), "@gmail.com")
 	if !ok || name == "" || strings.ContainsAny(name, "@ \t\r\n,;") {
-		slog.Warn("Google login is off: allowed_email must be one @gmail.com address")
+		slog.Warn("Google login is off: GOOGLE_ALLOWED_EMAIL must be one @gmail.com address")
 		return GoogleLogin{}
 	}
 	return GoogleLogin{ClientID: values[0], ClientSecret: values[1], Email: values[2]}

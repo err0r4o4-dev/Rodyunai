@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -144,29 +142,22 @@ func TestParseKeyRejectsBadKeysWithoutShowingThem(t *testing.T) {
 	}
 }
 
-func TestLoadKey(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, content string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
+func TestFindKey(t *testing.T) {
+	keys := "car:" + vectorKey + ", bike : " + vectorKey + ",twice:" + vectorKey + ",twice:" + vectorKey + ",empty:,broken"
+	for _, ref := range []string{"car", "bike"} {
+		if key, err := findKey(keys, ref); err != nil || key.ID() != vectorID {
+			t.Errorf("%s: findKey = %v, %v", ref, key.ID(), err)
 		}
 	}
-	// The format that generate_keys.py writes to PREFIX.keys.
-	write("car.keys", "Private key: "+vectorKey+"\r\nAdvertisement key: AAAA\r\nHashed adv key: "+vectorID+"\r\n")
-	write("none.keys", "Advertisement key: AAAA\n")
-	write("two.keys", "Private key: "+vectorKey+"\nPrivate key: "+vectorKey+"\n")
-
-	key, err := loadKey(dir, "car")
-	if err != nil || key.ID() != vectorID {
-		t.Fatalf("loadKey = %v, %v", key.ID(), err)
-	}
-	for _, ref := range []string{"missing", "none", "two", "../car"} {
-		_, err := loadKey(dir, ref)
+	for _, ref := range []string{"missing", "Car", "twice", "empty", "broken"} {
+		_, err := findKey(keys, ref)
 		if err == nil {
-			t.Errorf("%s: loadKey succeeded, want an error", ref)
-		} else if strings.Contains(err.Error(), ref+".keys") || strings.Contains(err.Error(), vectorKey) {
+			t.Errorf("%s: findKey succeeded, want an error", ref)
+		} else if strings.Contains(err.Error(), ref) || strings.Contains(err.Error(), vectorKey) {
 			t.Errorf("%s: the error shows the key name or value: %v", ref, err)
 		}
+	}
+	if _, err := findKey("", "car"); err == nil {
+		t.Error("an empty TAG_KEYS has a key")
 	}
 }

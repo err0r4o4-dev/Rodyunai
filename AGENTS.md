@@ -132,6 +132,7 @@ go -C backend test ./...
 docker compose build api
 ```
 
+- `docker compose` needs `.env`. Without one, run `$env:POSTGRES_PASSWORD = 'build-only'` before `docker compose build api`, and never `up` with that value.
 - Write commands in documents and reports as PowerShell.
 - Report only results that were actually checked. Separate passed, failed, and not checked.
 - Do not change tests or disable lint rules to make checks pass.

@@ -117,6 +117,20 @@ describe('http client', () => {
     expect(refused).not.toHaveBeenCalled()
   })
 
+  it('ignores a refusal from a server that is no longer used', async () => {
+    let server = BASE
+    const moving = createHttpClient(() => server)
+    const refused = vi.fn()
+    moving.onUnauthorized(refused)
+    let answer: (response: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const old = moving.listVehicles()
+    server = 'http://other.test'
+    answer(json({}, 401))
+    await expect(old).rejects.toThrow()
+    expect(refused).not.toHaveBeenCalled()
+  })
+
   it('logs in and out', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })))
     await api.login('made-up')

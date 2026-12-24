@@ -1,44 +1,37 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 )
 
 func TestLoad(t *testing.T) {
-	passwordFile := filepath.Join(t.TempDir(), "password")
-	if err := os.WriteFile(passwordFile, []byte("made-up\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("DATABASE_URL", "postgres://user@db/name")
-	t.Setenv("DATABASE_PASSWORD_FILE", passwordFile)
+	t.Setenv("DATABASE_PASSWORD", "made-up")
 	t.Setenv("HTTP_ADDR", "")
 	t.Setenv("HAYSTACK_URL", "http://haystack.test:6176")
-	t.Setenv("TAG_KEYS_DIR", "/keys")
-	t.Setenv("ALLOWED_ORIGINS", "http://a.test, http://b.test")
+	t.Setenv("TAG_KEYS", "tag-1:made-up")
+	t.Setenv("ALLOWED_ORIGINS", "https://a.test, http://127.0.0.1:5176")
 	t.Setenv("PUBLIC_URL", "https://api.test/")
 	t.Setenv("WEB_URL", "http://127.0.0.1:5176")
-	t.Setenv("GOOGLE_LOGIN_DIR", "")
 
 	got, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.DatabasePassword != "made-up" {
-		t.Error("the trailing newline was not removed from the password")
+		t.Error("the database password was not read")
 	}
 	if got.HTTPAddr != "127.0.0.1:8080" {
 		t.Errorf("HTTPAddr = %q, want the loopback default", got.HTTPAddr)
 	}
-	if got.HaystackURL != "http://haystack.test:6176" || got.TagKeysDir != "/keys" {
-		t.Errorf("collector settings = %q, %q", got.HaystackURL, got.TagKeysDir)
+	if got.HaystackURL != "http://haystack.test:6176" || got.TagKeys != "tag-1:made-up" {
+		t.Errorf("collector settings: HaystackURL = %q, or TagKeys is wrong", got.HaystackURL)
 	}
 	if got.PublicURL != "https://api.test" || got.WebURL != "http://127.0.0.1:5176" {
 		t.Errorf("PublicURL = %q, WebURL = %q", got.PublicURL, got.WebURL)
 	}
-	if !slices.Equal(got.AllowedOrigins, []string{"http://a.test", "http://b.test"}) {
+	if !slices.Equal(got.AllowedOrigins, []string{"https://a.test", "http://127.0.0.1:5176"}) {
 		t.Errorf("AllowedOrigins = %q", got.AllowedOrigins)
 	}
 }
@@ -52,23 +45,21 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 
 func TestCollectorSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user@db/name")
-	t.Setenv("DATABASE_PASSWORD_FILE", "")
 	t.Setenv("PUBLIC_URL", "http://127.0.0.1:8081")
+	t.Setenv("ALLOWED_ORIGINS", "http://127.0.0.1:5176")
 	t.Setenv("WEB_URL", "http://127.0.0.1:5176")
 	for _, test := range []struct {
-		url, dir, want string
-		ok             bool
+		url, want string
+		ok        bool
 	}{
-		{"", "", "", true},
-		{"off", "", "", true},
-		{"https://haystack.test", "/keys", "https://haystack.test", true},
-		{"http://haystack.test", "", "", false},
-		{"haystack.test:6176", "/keys", "", false},
-		{"ftp://haystack.test", "/keys", "", false},
-		{"http://", "/keys", "", false},
+		{"", "", true},
+		{"off", "", true},
+		{"https://haystack.test", "https://haystack.test", true},
+		{"haystack.test:6176", "", false},
+		{"ftp://haystack.test", "", false},
+		{"http://", "", false},
 	} {
 		t.Setenv("HAYSTACK_URL", test.url)
-		t.Setenv("TAG_KEYS_DIR", test.dir)
 		if got, err := Load(); (err == nil) != test.ok || got.HaystackURL != test.want {
 			t.Errorf("%q: HaystackURL = %q, err = %v", test.url, got.HaystackURL, err)
 		}
@@ -77,8 +68,8 @@ func TestCollectorSettings(t *testing.T) {
 
 func TestPublicURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user@db/name")
-	t.Setenv("DATABASE_PASSWORD_FILE", "")
 	t.Setenv("HAYSTACK_URL", "off")
+	t.Setenv("ALLOWED_ORIGINS", "http://localhost:5176")
 	t.Setenv("WEB_URL", "http://localhost:5176")
 	for value, ok := range map[string]bool{
 		"https://home.test":      true,
@@ -100,19 +91,24 @@ func TestPublicURL(t *testing.T) {
 
 func TestAllowedOrigins(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user@db/name")
-	t.Setenv("DATABASE_PASSWORD_FILE", "")
 	t.Setenv("HAYSTACK_URL", "off")
 	t.Setenv("PUBLIC_URL", "http://127.0.0.1:8081")
 	t.Setenv("WEB_URL", "http://127.0.0.1:5176")
 	for value, ok := range map[string]bool{
-		"":                          true,
-		"https://a.test":            true,
+		"http://127.0.0.1:5176":     true,
+		"":                          false, // the website itself is missing
+		"https://a.test":            false,
 		"null":                      false,
+		"http://a.test":             false, // could be changed on the way
+		"https://A.test":            false, // browsers send lowercase
 		"*":                         false,
 		"https://a.test/":           false, // browsers never send the slash
 		"https://a.test, b.test":    false,
 		"https://a.test/some/where": false,
 	} {
+		if !ok && value != "" && value != "https://a.test" {
+			value = "http://127.0.0.1:5176," + value
+		}
 		t.Setenv("ALLOWED_ORIGINS", value)
 		if _, err := Load(); (err == nil) != ok {
 			t.Errorf("%q: err = %v, want ok = %v", value, err, ok)
@@ -120,30 +116,36 @@ func TestAllowedOrigins(t *testing.T) {
 	}
 }
 
+func TestWebsiteOnTheSameOriginNeedsNoList(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user@db/name")
+	t.Setenv("PUBLIC_URL", "https://home.test")
+	t.Setenv("WEB_URL", "https://home.test")
+	t.Setenv("ALLOWED_ORIGINS", "")
+	if _, err := Load(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestGoogleLogin(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user@db/name")
-	t.Setenv("DATABASE_PASSWORD_FILE", "")
 	t.Setenv("HAYSTACK_URL", "off")
 	t.Setenv("PUBLIC_URL", "http://127.0.0.1:8081")
+	t.Setenv("ALLOWED_ORIGINS", "http://127.0.0.1:5176")
 	t.Setenv("WEB_URL", "http://127.0.0.1:5176")
 	for name, test := range map[string]struct {
-		files map[string]string
-		on    bool
+		id, secret, email string
+		on                bool
 	}{
-		"complete":       {map[string]string{"client_id": "id\r\n", "client_secret": "s\n", "allowed_email": "a.test@gmail.com\n"}, true},
-		"empty folder":   {nil, false},
-		"missing file":   {map[string]string{"client_id": "id", "client_secret": "s"}, false},
-		"empty file":     {map[string]string{"client_id": "id", "client_secret": "\n", "allowed_email": "a.test@gmail.com"}, false},
-		"another domain": {map[string]string{"client_id": "id", "client_secret": "s", "allowed_email": "a@example.com"}, false},
-		"two accounts":   {map[string]string{"client_id": "id", "client_secret": "s", "allowed_email": "a@gmail.com\nb@gmail.com"}, false},
+		"complete":       {" id ", "s", "a.test@gmail.com", true},
+		"nothing set":    {"", "", "", false},
+		"no email":       {"id", "s", "", false},
+		"blank secret":   {"id", " ", "a.test@gmail.com", false},
+		"another domain": {"id", "s", "a@example.com", false},
+		"two accounts":   {"id", "s", "a@gmail.com,b@gmail.com", false},
 	} {
-		dir := t.TempDir()
-		for file, content := range test.files {
-			if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		t.Setenv("GOOGLE_LOGIN_DIR", dir)
+		t.Setenv("GOOGLE_CLIENT_ID", test.id)
+		t.Setenv("GOOGLE_CLIENT_SECRET", test.secret)
+		t.Setenv("GOOGLE_ALLOWED_EMAIL", test.email)
 		got, err := Load()
 		if err != nil {
 			t.Fatal(err)
