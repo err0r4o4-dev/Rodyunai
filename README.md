@@ -2,7 +2,7 @@
 
 A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
 
-> Status: the website works with mock data. The API and database work but are not connected to the website yet, and the board has not been tested.
+> Status: the website works with mock data. The API and database work but are not connected to the website yet, and the first board passed the chip and flash check but does not run the tag firmware yet.
 
 ![Desktop prototype](docs/prototype-desktop.png)
 
@@ -30,9 +30,9 @@ Google Find Hub support comes later and uses a second board.
 
 | Item | Status |
 | --- | --- |
-| ESP32-WROOM-32 no. 1 (Apple) | Available, not tested |
-| USB cable that carries data | Check in Phase 0 |
-| Computer that can run Docker | Check before Phase 2 |
+| ESP32-WROOM-32 no. 1 (Apple) | Checked: ESP32-D0WD-V3 rev 3.1, 4 MB flash, CH9102 USB serial. Hold BOOT while esptool connects |
+| USB cable that carries data | Checked |
+| Computer that can run Docker | Checked: Docker 29.9.2, amd64 |
 | Apple ID with 2FA that can receive codes by SMS or on an Apple device | Prepared and entered by the owner |
 | Power supply and enclosure for the vehicle | Not chosen |
 | ESP32 no. 2 (Google) | Needed in Phase 7 |
