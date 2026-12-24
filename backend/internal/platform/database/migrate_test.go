@@ -31,9 +31,9 @@ func TestMigrateFromEmptyDatabaseIsRepeatable(t *testing.T) {
 
 	var tables int
 	err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
-		WHERE table_schema = 'public' AND table_name IN ('vehicles', 'tags', 'locations')`).Scan(&tables)
-	if err != nil || tables != 3 {
-		t.Fatalf("tables = %d, err = %v, want 3", tables, err)
+		WHERE table_schema = 'public' AND table_name IN ('vehicles', 'tags', 'locations', 'owner_password', 'sessions')`).Scan(&tables)
+	if err != nil || tables != 5 {
+		t.Fatalf("tables = %d, err = %v, want 5", tables, err)
 	}
 }
 

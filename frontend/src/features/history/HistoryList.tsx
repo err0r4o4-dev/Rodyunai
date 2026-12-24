@@ -36,7 +36,7 @@ export function HistoryList({ locations, grouped, color, selectedId, onSelect }:
           )}
           <ol>
             {items.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} className="appear">
                 <button
                   type="button"
                   aria-pressed={item.id === selectedId}

@@ -1,11 +1,13 @@
 import type { Location, Vehicle } from '../types'
 import type { ApiClient } from './client'
+import { StatusError } from './http'
 
 /**
  * Open the app with ?mock=<scenario> to see a state:
- * empty, error, refresh-error (only the first load works), save-error, slow
+ * empty, error, refresh-error (only the first load works), save-error, slow,
+ * signed-out (any password works except "wrong" and "blocked")
  */
-export type MockScenario = 'normal' | 'empty' | 'error' | 'refresh-error' | 'save-error' | 'slow'
+export type MockScenario = 'normal' | 'empty' | 'error' | 'refresh-error' | 'save-error' | 'slow' | 'signed-out'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -45,6 +47,7 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
   let locations = buildLocations(Date.now())
   let nextId = 1
   let listCalls = 0
+  let authenticated = scenario !== 'signed-out'
 
   const respond = async <T>(run: () => T, fails = scenario === 'error'): Promise<T> => {
     await new Promise((resolve) => setTimeout(resolve, scenario === 'slow' ? 5000 : delayMs))
@@ -93,5 +96,18 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
     // Hosts ending in .invalid never exist, so they stand in for an unreachable server.
     checkHealth: (url) =>
       respond(() => undefined, scenario === 'error' || new URL(url).hostname.endsWith('.invalid')),
+    getSession: () => Promise.resolve({ authenticated, googleEnabled: true }),
+    login: (password) =>
+      respond(() => {
+        if (password === 'wrong') throw new StatusError(401)
+        if (password === 'blocked') throw new StatusError(429)
+        authenticated = true
+      }, false),
+    logout: () =>
+      respond(() => {
+        authenticated = false
+      }, saveFails),
+    googleLoginUrl: () => '?mock=signed-out&login=failed',
+    onUnauthorized: () => () => {},
   }
 }

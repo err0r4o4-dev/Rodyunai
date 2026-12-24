@@ -2,6 +2,7 @@
 //
 //	server              run the API
 //	server link-tag     attach a tag to a vehicle
+//	server set-password set the owner's password from standard input
 //	server healthcheck  exit 0 when the API on this machine is healthy
 package main
 
@@ -10,16 +11,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"rodyunai/backend/internal/auth"
 	"rodyunai/backend/internal/collector"
 	"rodyunai/backend/internal/location"
 	"rodyunai/backend/internal/platform/config"
@@ -44,6 +48,8 @@ func run(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "link-tag":
 		return linkTag(ctx, args[1:])
+	case "set-password":
+		return setPassword(ctx, os.Stdin)
 	case "healthcheck":
 		return healthcheck(ctx)
 	default:
@@ -71,7 +77,8 @@ func serve(ctx context.Context) error {
 	}
 	vehicles := vehicle.NewService(pool)
 	locations := location.NewService(pool, vehicles)
-	go deleteExpiredDaily(ctx, locations)
+	logins := auth.New(pool, c.PublicURL, c.WebURL, auth.Google(c.Google))
+	go deleteExpiredDaily(ctx, locations, logins)
 
 	reports := collector.New(c.HaystackURL, c.TagKeysDir, vehicles, locations)
 	if c.HaystackURL == "" {
@@ -81,7 +88,7 @@ func serve(ctx context.Context) error {
 	}
 	server := &http.Server{
 		Addr:              c.HTTPAddr,
-		Handler:           newHandler(pool, c.AllowedOrigins, reports.LastSuccess),
+		Handler:           newHandler(pool, logins, c.AllowedOrigins, reports.LastSuccess),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -101,7 +108,7 @@ func serve(ctx context.Context) error {
 	return server.Shutdown(shutdown)
 }
 
-func deleteExpiredDaily(ctx context.Context, locations *location.Service) {
+func deleteExpiredDaily(ctx context.Context, locations *location.Service, logins *auth.Service) {
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for {
@@ -109,6 +116,9 @@ func deleteExpiredDaily(ctx context.Context, locations *location.Service) {
 			slog.Error("could not delete expired locations", "error", err)
 		} else if deleted > 0 {
 			slog.Info("deleted expired locations", "count", deleted)
+		}
+		if _, err := logins.DeleteExpired(ctx); err != nil {
+			slog.Error("could not delete expired sessions", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -135,6 +145,25 @@ func linkTag(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Println("tag linked")
+	return nil
+}
+
+// setPassword reads standard input, because arguments show up in process lists.
+func setPassword(ctx context.Context, input io.Reader) error {
+	text, err := io.ReadAll(io.LimitReader(input, 4<<10))
+	if err != nil {
+		return err
+	}
+	c, pool, err := openDatabase(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	logins := auth.New(pool, c.PublicURL, c.WebURL, auth.Google(c.Google))
+	if err := logins.SetPassword(ctx, strings.TrimRight(string(text), "\r\n")); err != nil {
+		return err
+	}
+	fmt.Println("password set; every device is signed out")
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"rodyunai/backend/internal/auth"
 	"rodyunai/backend/internal/location"
 	"rodyunai/backend/internal/platform/httpx"
 	"rodyunai/backend/internal/vehicle"
@@ -16,21 +17,30 @@ import (
 
 // newHandler builds the whole API. lastFetch returns the zero time when the collector
 // has never succeeded.
-func newHandler(pool *pgxpool.Pool, allowedOrigins []string, lastFetch func() time.Time) http.Handler {
+func newHandler(pool *pgxpool.Pool, logins *auth.Service, allowedOrigins []string, lastFetch func() time.Time) http.Handler {
 	vehicles := vehicle.NewService(pool)
-	mux := http.NewServeMux()
-	vehicles.Routes(mux)
-	location.NewService(pool, vehicles).Routes(mux)
-	mux.Handle("GET /api/health", health(pool, lastFetch))
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+	private := http.NewServeMux()
+	vehicles.Routes(private)
+	location.NewService(pool, vehicles).Routes(private)
+	private.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
-	return crossOrigin(allowedOrigins, mux)
+
+	// Only what is registered here works without login.
+	public := http.NewServeMux()
+	logins.Routes(public)
+	public.Handle("GET /api/health", health(pool, logins, lastFetch))
+	public.Handle("/", logins.Require(private))
+	return crossOrigin(allowedOrigins, public)
 }
 
-func health(pool *pgxpool.Pool, lastFetch func() time.Time) http.HandlerFunc {
-	type response struct {
-		Status                 string     `json:"status"`
+// health tells visitors who have not signed in only that the API works.
+func health(pool *pgxpool.Pool, logins *auth.Service, lastFetch func() time.Time) http.HandlerFunc {
+	type public struct {
+		Status string `json:"status"`
+	}
+	type private struct {
+		public
 		CollectorLastSuccessAt *time.Time `json:"collectorLastSuccessAt"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +51,11 @@ func health(pool *pgxpool.Pool, lastFetch func() time.Time) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the service is not ready")
 			return
 		}
-		body := response{Status: "ok"}
+		if signedIn, err := logins.SignedIn(r); err != nil || !signedIn {
+			_ = httpx.WriteJSON(w, http.StatusOK, public{"ok"})
+			return
+		}
+		body := private{public: public{"ok"}}
 		if at := lastFetch().UTC(); !at.IsZero() {
 			body.CollectorLastSuccessAt = &at
 		}
@@ -69,6 +83,7 @@ func crossOrigin(allowed []string, next http.Handler) http.Handler {
 		header.Set("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); slices.Contains(allowed, origin) {
 			header.Set("Access-Control-Allow-Origin", origin)
+			header.Set("Access-Control-Allow-Credentials", "true") // the session cookie
 			if r.Method == http.MethodOptions {
 				header.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE")
 				header.Set("Access-Control-Allow-Headers", "Content-Type")

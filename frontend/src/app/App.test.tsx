@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Map as LeafletMap } from 'leaflet'
 import { MemoryRouter } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../shared/api/client'
-import { createHttpClient } from '../shared/api/http'
+import { createHttpClient, StatusError } from '../shared/api/http'
 import { createMockClient } from '../shared/api/mock'
 import { readServerUrl } from '../shared/lib/serverUrl'
 import type { Location } from '../shared/types'
@@ -149,6 +150,72 @@ describe('history', () => {
   })
 })
 
+describe('automatic refresh', () => {
+  const minutePasses = () => act(() => vi.advanceTimersByTimeAsync(60_000))
+  const setHidden = (hidden: boolean) => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const points = () => screen.getAllByRole('button', { name: /แม่นยำประมาณ/ })
+
+  beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('shows a new location on the map page after one minute', async () => {
+    const getLatest = vi.fn<ApiClient['getLatest']>((id) => Promise.resolve(location('old', id)))
+    open('/', { getLatest })
+    expect(await screen.findByText('แม่นยำประมาณ 35 ม.', {}, LONG)).toBeInTheDocument()
+    getLatest.mockImplementation((id) => Promise.resolve({ ...location('new', id), accuracyM: 12 }))
+    await minutePasses()
+    expect(await screen.findByText('แม่นยำประมาณ 12 ม.')).toBeInTheDocument()
+  })
+
+  it('adds a new history point without moving the map', async () => {
+    const fitBounds = vi.spyOn(LeafletMap.prototype, 'fitBounds')
+    const getHistory = vi.fn<ApiClient['getHistory']>().mockResolvedValue([location('a', 'v1')])
+    open('/history', { getHistory })
+    await screen.findByRole('button', { name: /แม่นยำประมาณ/ }, LONG)
+    const fits = fitBounds.mock.calls.length
+    expect(fits).toBeGreaterThan(0)
+    getHistory.mockResolvedValue([location('b', 'v1'), location('a', 'v1')])
+    await minutePasses()
+    await waitFor(() => expect(points()).toHaveLength(2))
+    expect(document.querySelectorAll('[data-kind="point"]')).toHaveLength(2)
+    expect(fitBounds).toHaveBeenCalledTimes(fits)
+  })
+
+  it('keeps the history when an automatic refresh fails, then recovers', async () => {
+    const getHistory = vi.fn<ApiClient['getHistory']>().mockResolvedValue([location('a', 'v1')])
+    open('/history', { getHistory })
+    await screen.findByRole('button', { name: /แม่นยำประมาณ/ }, LONG)
+    getHistory.mockRejectedValue(new Error('down'))
+    await minutePasses()
+    expect(await screen.findByText('โหลดข้อมูลไม่สำเร็จ')).toBeInTheDocument()
+    expect(points()).toHaveLength(1)
+    getHistory.mockResolvedValue([location('a', 'v1')])
+    await minutePasses()
+    await waitFor(() => expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull())
+    expect(points()).toHaveLength(1)
+  })
+
+  it('pauses while the tab is hidden and catches up when it is shown', async () => {
+    const good = createMockClient('normal', 0)
+    const listVehicles = vi.fn(good.listVehicles)
+    open('/', { listVehicles })
+    await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
+    const calls = listVehicles.mock.calls.length
+    act(() => setHidden(true))
+    await minutePasses()
+    await minutePasses()
+    expect(listVehicles).toHaveBeenCalledTimes(calls)
+    await act(async () => setHidden(false))
+    expect(listVehicles).toHaveBeenCalledTimes(calls + 1)
+  })
+})
+
 describe('vehicles', () => {
   it('requires a name, then adds a vehicle that has never been seen', async () => {
     const { user } = open('/vehicles', {}, 'empty')
@@ -200,13 +267,110 @@ describe('settings', () => {
     await user.type(input, 'https://example.com')
     await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
     expect(await screen.findByText('เชื่อมต่อแล้ว')).toBeVisible()
-    for (const bad of ['https://down.invalid', 'not a url', 'ftp://example.com']) {
+    for (const bad of ['https://down.invalid', 'not a url', 'ftp://example.com', 'http://example.com']) {
       await user.clear(input)
       await user.type(input, bad)
       await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
       expect(await screen.findByText('เชื่อมต่อไม่สำเร็จ ตรวจ URL แล้วลองอีกครั้ง')).toBeVisible()
       expect(localStorage.getItem('rodyunai-server-url')).toBe('https://example.com')
     }
+  })
+})
+
+describe('login', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['/', '/history', '/vehicles'])('%s asks for the password and loads nothing', async (path) => {
+    const listVehicles = vi.fn<ApiClient['listVehicles']>().mockResolvedValue([])
+    open(path, { ...createMockClient('signed-out', 0), listVehicles })
+    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible()
+    expect(listVehicles).not.toHaveBeenCalled()
+  })
+
+  it('explains a refused password, then opens the page that was asked for', async () => {
+    const { user } = open('/vehicles', createMockClient('signed-out', 0))
+    const submit = await screen.findByRole('button', { name: 'เข้าสู่ระบบ' })
+    const field = screen.getByLabelText('รหัสผ่าน')
+    await user.click(submit)
+    expect(screen.getByRole('alert')).toHaveTextContent('กรุณาใส่รหัสผ่าน')
+    for (const [text, message] of [
+      ['wrong', 'รหัสผ่านไม่ถูกต้อง'],
+      ['blocked', 'ลองผิดหลายครั้งเกินไป รอสักครู่แล้วลองอีกครั้ง'],
+    ] as const) {
+      await user.clear(field)
+      await user.type(field, text)
+      await user.click(submit)
+      expect(await screen.findByText(message)).toBeVisible()
+      expect(field).toHaveFocus()
+    }
+    await user.clear(field)
+    await user.type(field, 'made-up-password{Enter}')
+    expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
+  })
+
+  it('tells when the browser refuses the cookie', async () => {
+    const getSession = () => Promise.resolve({ authenticated: false, googleEnabled: false })
+    const { user } = open('/', { getSession })
+    await user.type(await screen.findByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
+    expect(await screen.findByText(/เบราว์เซอร์ไม่บันทึกการเข้าสู่ระบบ/)).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'เข้าสู่ระบบด้วย Google' })).toBeNull()
+  })
+
+  it('shows a failed return from Google', async () => {
+    open('/?login=failed', createMockClient('signed-out', 0))
+    expect(await screen.findByText('เข้าสู่ระบบด้วย Google ไม่สำเร็จ')).toBeVisible()
+  })
+
+  it('retries after the session could not be read', async () => {
+    const getSession = vi
+      .fn<ApiClient['getSession']>()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue({ authenticated: true, googleEnabled: false })
+    const { user } = open('/vehicles', { getSession })
+    await user.click(await screen.findByRole('button', { name: 'ลองอีกครั้ง' }))
+    expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
+  })
+
+  it('returns to the login page when the server ends the session, without old vehicles', async () => {
+    localStorage.setItem('rodyunai-server-url', 'https://home.test')
+    let accepted = true
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url.endsWith('/session')) return Promise.resolve(Response.json({ authenticated: accepted, googleEnabled: false }))
+      if (url.endsWith('/login')) {
+        accepted = true
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      if (!accepted) return Promise.resolve(Response.json({}, { status: 401 }))
+      if (init?.method === 'GET' && url.endsWith('/vehicles'))
+        return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
+      return Promise.resolve(Response.json(null))
+    })
+    const { user } = open('/', createHttpClient(readServerUrl))
+    const refresh = await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
+    accepted = false
+    await user.click(refresh)
+    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
+    expect(screen.queryByText('รถบ้าน')).toBeNull()
+    await user.type(screen.getByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
+    expect((await screen.findAllByText('รถบ้าน', {}, LONG)).length).toBeGreaterThan(0)
+  })
+
+  it('signs out from Settings, and stays signed in when that fails', async () => {
+    const good = createMockClient('normal', 0)
+    const logout = vi.fn(good.logout).mockRejectedValueOnce(new StatusError(500))
+    const { user } = open('/settings', { ...good, logout })
+    const button = await screen.findByRole('button', { name: 'ออกจากระบบ' })
+    await user.click(button)
+    expect(await screen.findByText('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง')).toBeInTheDocument()
+    await user.click(button)
+    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
+  })
+
+  it('keeps Settings open before login, without the sign-out button', async () => {
+    open('/settings', createMockClient('signed-out', 0))
+    expect(await screen.findByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'ออกจากระบบ' })).toBeNull()
   })
 })
 
@@ -223,6 +387,8 @@ describe('server connection', () => {
   it('loads vehicles from a newly connected server', async () => {
     vi.stubGlobal('fetch', (url: string) => {
       if (url === 'https://home.test/api/health') return Promise.resolve(Response.json({ status: 'ok' }))
+      if (url === 'https://home.test/api/session')
+        return Promise.resolve(Response.json({ authenticated: true, googleEnabled: false }))
       if (url === 'https://home.test/api/vehicles')
         return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
       return Promise.resolve(Response.json(null))
@@ -233,6 +399,26 @@ describe('server connection', () => {
     expect(await screen.findByText('เชื่อมต่อแล้ว')).toBeVisible()
     await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
     expect(await screen.findByRole('heading', { name: 'รถบ้าน' })).toBeVisible()
+  })
+
+  it('drops a save that finishes after the server changed', async () => {
+    const good = createMockClient('normal', 0)
+    let finish: () => void = () => {}
+    const createVehicle: ApiClient['createVehicle'] = (input) =>
+      new Promise((resolve) => (finish = () => resolve({ ...input, id: 'late' })))
+    const { user } = open('/vehicles', { ...good, createVehicle })
+    await user.click(await screen.findByRole('button', { name: 'เพิ่มรถ' }))
+    await user.type(screen.getByLabelText('ชื่อรถ'), 'รถจากเซิร์ฟเวอร์เก่า')
+    await user.click(screen.getByRole('button', { name: 'บันทึก' }))
+    // jsdom does not block the page behind a dialog.
+    await user.click(screen.getByRole('link', { name: 'ตั้งค่า', hidden: true }))
+    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
+    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
+    await screen.findByText('เชื่อมต่อแล้ว')
+    await act(async () => finish())
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
+    expect(screen.queryByText('รถจากเซิร์ฟเวอร์เก่า')).toBeNull()
   })
 
   it('does not keep vehicles of the old server when the new one fails to load', async () => {

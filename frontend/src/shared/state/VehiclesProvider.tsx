@@ -1,18 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../api/context'
-import { NoServerError } from '../api/http'
 import type { VehicleInput } from '../types'
+import { useSession } from './session'
 import { VehiclesContext, type VehicleItem } from './vehicles'
 
 export function VehiclesProvider({ children }: { children: ReactNode }) {
   const api = useApi()
+  const { status, sessionId } = useSession()
+  const signedIn = status === 'signed-in'
   const [vehicles, setVehicles] = useState<VehicleItem[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [needsServer, setNeedsServer] = useState(false)
   const [chosenId, setChosenId] = useState<string | null>(null)
   // A response is ignored when a newer load or a mutation started after it.
   const version = useRef(0)
+  // Changes when a session ends, so a late save cannot touch the data of the next one.
+  const session = useRef(0)
+
+  // Vehicles of an earlier session or server must not show up again.
+  const [loadedFor, setLoadedFor] = useState(sessionId)
+  if (loadedFor !== sessionId) {
+    setLoadedFor(sessionId)
+    setVehicles(null)
+    setFailed(false)
+    setLoading(true)
+  }
 
   const load = useCallback(async () => {
     const current = ++version.current
@@ -24,39 +36,42 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
       if (current !== version.current) return false
       setVehicles(items)
       setFailed(false)
-      setNeedsServer(false)
       setLoading(false)
       return true
-    } catch (error) {
+    } catch {
       if (current !== version.current) return false
       setFailed(true)
-      setNeedsServer(error instanceof NoServerError)
       setLoading(false)
       return false
     }
   }, [api])
 
   useEffect(() => {
+    if (!signedIn) return
     // State is only set after the request settles.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load()
-  }, [load])
+    return () => {
+      version.current += 1
+      session.current += 1
+    }
+  }, [load, signedIn, sessionId])
 
   const refresh = useCallback(() => {
     setLoading(true)
     return load()
   }, [load])
 
-  const reset = useCallback(() => {
-    setVehicles(null)
-    setFailed(false)
-    setNeedsServer(false)
-    void refresh()
-  }, [refresh])
+  const refreshQuietly = useCallback(
+    () => (loading ? Promise.resolve(false) : load()),
+    [loading, load],
+  )
 
   const save = useCallback(
     async (input: VehicleInput, id?: string) => {
+      const started = session.current
       const saved = id ? await api.updateVehicle(id, input) : await api.createVehicle(input)
+      if (started !== session.current) return
       version.current += 1
       setLoading(false)
       setVehicles((items) =>
@@ -70,7 +85,9 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
 
   const remove = useCallback(
     async (id: string) => {
+      const started = session.current
       await api.deleteVehicle(id)
+      if (started !== session.current) return
       version.current += 1
       setLoading(false)
       setVehicles((items) => (items ?? []).filter((item) => item.id !== id))
@@ -78,26 +95,26 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
     [api],
   )
 
+  const visible = signedIn ? vehicles : null
   const selected =
-    vehicles?.find((item) => item.id === chosenId) ??
-    vehicles?.find((item) => item.latest) ??
-    vehicles?.[0]
+    visible?.find((item) => item.id === chosenId) ??
+    visible?.find((item) => item.latest) ??
+    visible?.[0]
   const selectedId = selected?.id ?? null
 
   const value = useMemo(
     () => ({
-      vehicles,
+      vehicles: visible,
       loading,
       failed,
-      needsServer,
       selectedId,
       select: setChosenId,
       refresh,
-      reset,
+      refreshQuietly,
       save,
       remove,
     }),
-    [vehicles, loading, failed, needsServer, selectedId, refresh, reset, save, remove],
+    [visible, loading, failed, selectedId, refresh, refreshQuietly, save, remove],
   )
   return <VehiclesContext value={value}>{children}</VehiclesContext>
 }

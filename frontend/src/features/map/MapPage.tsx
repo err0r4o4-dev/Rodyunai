@@ -2,6 +2,7 @@ import { Check, ChevronDown, LocateFixed, RefreshCw } from 'lucide-react'
 import type { Map as LeafletMap } from 'leaflet'
 import { useEffect, useRef, useState } from 'react'
 import { prefersReducedMotion } from '../../shared/lib/motion'
+import { useAutoRefresh } from '../../shared/lib/useAutoRefresh'
 import { useNow } from '../../shared/lib/useNow'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { Button } from '../../shared/ui/Button'
@@ -14,7 +15,8 @@ import { centerOn } from './view'
 const FOCUS_ZOOM = 16
 
 export default function MapPage() {
-  const { vehicles, loading, failed, selectedId, select, refresh } = useVehicles()
+  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly } = useVehicles()
+  useAutoRefresh(refreshQuietly)
   const now = useNow()
   const map = useRef<LeafletMap>(null)
   const [popupOpen, setPopupOpen] = useState(true)

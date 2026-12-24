@@ -1,8 +1,9 @@
 import { CarFront, History, MapPin, Settings } from 'lucide-react'
-import { Suspense } from 'react'
+import { Suspense, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { useVehicles } from '../shared/state/vehicles'
-import { LoadingLabel, NoServer, Skeleton } from '../shared/ui/states'
+import { LoginPage } from '../features/login/LoginPage'
+import { useSession } from '../shared/state/session'
+import { ErrorNotice, LoadingLabel, NoServer, Skeleton } from '../shared/ui/states'
 
 const MENU = [
   { to: '/', label: 'แผนที่', icon: MapPin },
@@ -12,7 +13,6 @@ const MENU = [
 ]
 
 export function Layout() {
-  const { needsServer } = useVehicles()
   const { pathname } = useLocation()
   return (
     <div className="flex h-dvh flex-col-reverse lg:flex-row">
@@ -44,23 +44,50 @@ export function Layout() {
         </ul>
       </nav>
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <Suspense
-          fallback={
-            <div className="h-full p-4">
-              <LoadingLabel />
-              <Skeleton className="h-full" />
-            </div>
-          }
-        >
-          {needsServer && pathname !== '/settings' ? (
-            <div className="mx-auto max-w-xl p-4 lg:p-8">
-              <NoServer />
-            </div>
-          ) : (
+        <Suspense fallback={<LoadingPage />}>
+          {/* Settings holds the server URL, which is needed before login. */}
+          {pathname === '/settings' ? (
             <Outlet />
+          ) : (
+            <SignedInOnly>
+              <Outlet />
+            </SignedInOnly>
           )}
         </Suspense>
       </main>
     </div>
   )
+}
+
+function LoadingPage() {
+  return (
+    <div className="h-full p-4">
+      <LoadingLabel />
+      <Skeleton className="h-full" />
+    </div>
+  )
+}
+
+function SignedInOnly({ children }: { children: ReactNode }) {
+  const { status, check } = useSession()
+  switch (status) {
+    case 'signed-in':
+      return children
+    case 'signed-out':
+      return <LoginPage />
+    case 'checking':
+      return <LoadingPage />
+    case 'no-server':
+      return (
+        <div className="mx-auto max-w-xl p-4 lg:p-8">
+          <NoServer />
+        </div>
+      )
+    case 'failed':
+      return (
+        <div className="mx-auto max-w-xl p-4 lg:p-8">
+          <ErrorNotice onRetry={() => void check()} />
+        </div>
+      )
+  }
 }

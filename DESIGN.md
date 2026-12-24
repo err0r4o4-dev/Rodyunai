@@ -66,8 +66,10 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Never use "Live", "สด", "real-time", or "ตำแหน่งปัจจุบัน" in the UI.
 - Show the full time in `Asia/Bangkok` next to the relative time in detail views.
 - Data is old when `now - seenAt > 24 hours`.
+- Before login, show the login page on every page except Settings. After login, open the page that was asked for.
 - Before a server is set, show "ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์" and a "ไปที่ตั้งค่า" button on every page except Settings.
 - When a refresh fails, keep the existing data on screen and show the error with it.
+- Map and History read the API again every minute while the tab is visible, and on return to the tab after a longer absence. This shows no loading state and does not move the map.
 
 ## 1. Map ("แผนที่")
 
@@ -122,7 +124,9 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 
 - Theme: "มืด" or "สว่าง". Apply the change immediately.
 - Server connection: a URL field and a "เชื่อมต่อ" button that checks `/api/health` before saving. After saving, load everything again from the new server.
+- "ออกจากระบบ" in the "บัญชี" card signs out this device only. Show the card only after login.
 - This URL is the RodYuNai backend, not Macless-Haystack.
+- Refuse plain HTTP except for this computer, because the password would travel unencrypted.
 - The URL in the prototype is an example, not a real server.
 
 | State | Display |
@@ -132,6 +136,22 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Error | "เชื่อมต่อไม่สำเร็จ ตรวจ URL แล้วลองอีกครั้ง". Do not overwrite the previous URL |
 | Success | "เชื่อมต่อแล้ว" |
 | Older than 24 hours | Name the vehicles with old data and link to the map |
+
+## 5. Login ("เข้าสู่ระบบ")
+
+- One card with a "รหัสผ่าน" field and a "เข้าสู่ระบบ" button. Show "เข้าสู่ระบบด้วย Google" only when the server has it turned on.
+- The menu stays visible, because Settings holds the server URL.
+
+| State | Display |
+| --- | --- |
+| Loading | "กำลังเข้าสู่ระบบ..." on the button |
+| Empty password | "กรุณาใส่รหัสผ่าน" |
+| Wrong password | "รหัสผ่านไม่ถูกต้อง" |
+| Too many attempts | "ลองผิดหลายครั้งเกินไป รอสักครู่แล้วลองอีกครั้ง" |
+| Google failed | "เข้าสู่ระบบด้วย Google ไม่สำเร็จ" |
+| Cookie refused | "เบราว์เซอร์ไม่บันทึกการเข้าสู่ระบบ ตรวจว่าเว็บและเซิร์ฟเวอร์ใช้ที่อยู่เดียวกัน" |
+| Other error | "เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง" |
+| Sign-out failed | Toast: "ออกจากระบบไม่สำเร็จ ลองอีกครั้ง". Stay signed in |
 
 ## Motion and Accessibility
 

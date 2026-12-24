@@ -9,6 +9,7 @@ import {
   type CustomRange,
   type RangePreset,
 } from '../../shared/lib/time'
+import { useAutoRefresh } from '../../shared/lib/useAutoRefresh'
 import { useNow } from '../../shared/lib/useNow'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { PageHeader } from '../../shared/ui/PageHeader'
@@ -25,12 +26,13 @@ const PRESETS: { value: RangePreset; label: string }[] = [
 ]
 
 export default function HistoryPage() {
-  const { vehicles, loading, failed, selectedId, select, refresh } = useVehicles()
+  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly } = useVehicles()
+  useAutoRefresh(refreshQuietly)
   const vehicle = vehicles?.find((item) => item.id === selectedId)
   return (
     <div className="flex min-h-full flex-col p-4 lg:h-full lg:p-8">
       <PageHeader title="ประวัติ" />
-      {failed && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
+      {failed && !vehicle && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
       {!vehicles && !failed && <HistorySkeleton />}
       {vehicles && !vehicle && <NoVehicles />}
       {vehicles && vehicle && <HistoryView vehicles={vehicles} vehicle={vehicle} onSelect={select} />}
@@ -51,6 +53,7 @@ function HistorySkeleton() {
 type ViewProps = { vehicles: VehicleItem[]; vehicle: VehicleItem; onSelect: (id: string) => void }
 
 function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
+  const { loading, failed: vehiclesFailed, refresh } = useVehicles()
   const now = useNow()
   const today = bangkokDate(now)
   const [preset, setPreset] = useState<RangePreset>('today')
@@ -69,7 +72,14 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
           : null
   const query =
     incomplete || rangeError ? null : { vehicleId: vehicle.id, ...dateRange(preset, today, custom) }
-  const { locations, failed, retry } = useHistory(query)
+  const { locations, failed: historyFailed, retry, refreshQuietly } = useHistory(query)
+  useAutoRefresh(refreshQuietly)
+  const failed = query !== null && historyFailed
+  // One notice covers both requests, because they usually fail together.
+  const onRetry = () => {
+    if (vehiclesFailed) void refresh()
+    if (failed) void (locations ? refreshQuietly() : retry())
+  }
   const grouped = preset === 'week' || (isCustom && custom.start !== custom.end)
 
   const dateField = (field: keyof CustomRange, label: string) => (
@@ -130,7 +140,7 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
         </div>
       )}
 
-      {query && failed && <ErrorNotice onRetry={retry} />}
+      {(vehiclesFailed || failed) && <ErrorNotice className="mb-4" busy={loading} onRetry={onRetry} />}
       {query && !failed && !locations && <HistorySkeleton />}
       {query && locations?.length === 0 && (
         <p className="card appear px-6 py-10 text-center text-ink-muted">ไม่พบตำแหน่งในช่วงนี้</p>

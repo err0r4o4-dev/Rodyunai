@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useEffectEvent, useMemo } from 'react'
 import { Marker, Polyline, useMap } from 'react-leaflet'
 import { markerIcon } from '../../shared/lib/marker'
 import { prefersReducedMotion } from '../../shared/lib/motion'
@@ -53,16 +53,19 @@ export function HistoryMap({ locations, color, selectedId, onSelect }: Props) {
 
 function FitView({ locations, selectedId }: Pick<Props, 'locations' | 'selectedId'>) {
   const map = useMap()
-  useEffect(() => {
+  const fitAll = useEffectEvent(() => {
     map.fitBounds(
       locations.map((item) => [item.lat, item.lng]),
       { padding: [32, 32], maxZoom: 16, animate: false },
     )
-  }, [map, locations])
-  useEffect(() => {
-    const point = locations.find((item) => item.id === selectedId)
+  })
+  const showPoint = useEffectEvent((id: string | null) => {
+    const point = locations.find((item) => item.id === id)
     if (point) map.panInside([point.lat, point.lng], { padding: [48, 48], animate: !prefersReducedMotion() })
-  }, [map, locations, selectedId])
+  })
+  // A new vehicle or range mounts a new map. Points added by an automatic refresh must not move it.
+  useEffect(() => fitAll(), [])
+  useEffect(() => showPoint(selectedId), [selectedId])
   return null
 }
 

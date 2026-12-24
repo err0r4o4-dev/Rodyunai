@@ -8,14 +8,12 @@ export type VehiclesState = {
   vehicles: VehicleItem[] | null
   loading: boolean
   failed: boolean
-  /** True when the last load found no server set in Settings. */
-  needsServer: boolean
   selectedId: string | null
   select: (id: string) => void
   /** Resolves to true when fresh data was loaded. */
   refresh: () => Promise<boolean>
-  /** Forgets everything and loads again. Used after the server changes. */
-  reset: () => void
+  /** Like refresh, but without the loading state. Does nothing while a load is running. */
+  refreshQuietly: () => Promise<boolean>
   save: (input: VehicleInput, id?: string) => Promise<void>
   remove: (id: string) => Promise<void>
 }

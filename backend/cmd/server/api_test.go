@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"rodyunai/backend/internal/auth"
 	"rodyunai/backend/internal/location"
 	"rodyunai/backend/internal/platform/database/dbtest"
 	"rodyunai/backend/internal/vehicle"
@@ -31,19 +32,32 @@ type api struct {
 	pool      *pgxpool.Pool
 	locations *location.Service
 	lastFetch time.Time
+	session   string // sent with every request unless empty
 }
 
 func newAPI(t *testing.T) *api {
 	t.Helper()
 	pool := dbtest.New(t)
 	a := &api{t: t, pool: pool, locations: location.NewService(pool, vehicle.NewService(pool))}
-	a.handler = newHandler(pool, []string{webOrigin}, func() time.Time { return a.lastFetch })
+	logins := auth.New(pool, "http://127.0.0.1:8081", webOrigin, auth.Google{})
+	a.handler = newHandler(pool, logins, []string{webOrigin}, func() time.Time { return a.lastFetch })
+	if err := logins.SetPassword(context.Background(), "made-up-password"); err != nil {
+		t.Fatal(err)
+	}
+	w := a.do("POST", "/api/login", `{"password":"made-up-password"}`)
+	if w.Code != 204 {
+		t.Fatalf("login = %d %s", w.Code, w.Body)
+	}
+	a.session, _, _ = strings.Cut(w.Header().Get("Set-Cookie"), ";")
 	return a
 }
 
 func (a *api) do(method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	a.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if a.session != "" {
+		r.Header.Set("Cookie", a.session)
+	}
 	for i := 0; i < len(headers); i += 2 {
 		r.Header.Set(headers[i], headers[i+1])
 	}
@@ -291,6 +305,7 @@ func TestDatabaseDownHidesDetails(t *testing.T) {
 	a := newAPI(t)
 	a.pool.Close()
 	wantError(t, a.do("GET", "/api/health", ""), 503, "unavailable")
+	wantError(t, a.do("POST", "/api/login", `{"password":"made-up-password"}`), 500, "internal")
 	w := a.do("GET", "/api/vehicles", "")
 	wantError(t, w, 500, "internal")
 	if strings.Contains(w.Body.String(), "pool") {
@@ -306,7 +321,8 @@ func TestCrossOrigin(t *testing.T) {
 	w := a.do("OPTIONS", "/api/vehicles/x", "", "Origin", webOrigin, "Access-Control-Request-Method", "PATCH")
 	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != webOrigin ||
 		!strings.Contains(w.Header().Get("Access-Control-Allow-Methods"), "PATCH") ||
-		w.Header().Get("Access-Control-Allow-Headers") != "Content-Type" {
+		w.Header().Get("Access-Control-Allow-Headers") != "Content-Type" ||
+		w.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Errorf("preflight = %d %v", w.Code, w.Header())
 	}
 	w = a.do("GET", "/api/vehicles", "", "Origin", webOrigin)
@@ -319,9 +335,37 @@ func TestCrossOrigin(t *testing.T) {
 		t.Errorf("POST from the website = %d %s, want 201", w.Code, w.Body)
 	}
 	evil := []string{"Origin", "http://evil.test", "Sec-Fetch-Site", "cross-site"}
-	if got := a.do("GET", "/api/vehicles", "", evil...).Header().Get("Access-Control-Allow-Origin"); got != "" {
-		t.Errorf("another origin was allowed: %q", got)
+	refused := a.do("GET", "/api/vehicles", "", evil...).Header()
+	if refused.Get("Access-Control-Allow-Origin") != "" || refused.Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("another origin was allowed: %v", refused)
 	}
+	wantError(t, a.do("POST", "/api/login", `{"password":"made-up-password"}`, evil...), 403, "forbidden")
 	// Browsers send this without a preflight, so the server itself must refuse it.
 	wantError(t, a.do("POST", "/api/vehicles", body, evil...), 403, "forbidden")
+}
+
+func TestEverythingNeedsLogin(t *testing.T) {
+	a := newAPI(t)
+	id := a.create("car").ID
+	a.lastFetch = time.Now()
+	a.session = ""
+	for _, route := range [][2]string{
+		{"GET", "/api/vehicles"},
+		{"POST", "/api/vehicles"},
+		{"PATCH", "/api/vehicles/" + id},
+		{"DELETE", "/api/vehicles/" + id},
+		{"GET", "/api/vehicles/" + id + "/latest"},
+		{"GET", "/api/vehicles/" + id + "/history?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"},
+		{"GET", "/api/nope"}, // an endpoint added later is closed as well
+		{"GET", "/"},
+		{"HEAD", "/api/vehicles"},
+		{"GET", "/api/login"},
+		{"DELETE", "/api/session"},
+		{"OPTIONS", "/api/vehicles"},
+	} {
+		wantError(t, a.do(route[0], route[1], `{"name":"a"}`), 401, "unauthorized")
+	}
+	if got := want[map[string]any](t, a.do("GET", "/api/health", ""), 200); len(got) != 1 || got["status"] != "ok" {
+		t.Errorf("health without login = %v, want only the status", got)
+	}
 }

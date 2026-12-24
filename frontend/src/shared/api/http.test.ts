@@ -82,11 +82,58 @@ describe('http client', () => {
     fetchMock.mockResolvedValue(json({ status: 'ok', collectorLastSuccessAt: null }))
     await api.checkHealth('http://other.test')
     expect(request().url).toBe('http://other.test/api/health')
+    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('omit')
   })
 
   it.each(['<!doctype html>', '{}', 'null'])('rejects a server that is not ours: %s', async (body) => {
     fetchMock.mockResolvedValue(new Response(body))
     await expect(api.checkHealth(BASE)).rejects.toThrow()
+  })
+
+  it('sends the session cookie, and reports when it is refused', async () => {
+    const refused = vi.fn()
+    const stop = api.onUnauthorized(refused)
+    fetchMock.mockImplementation(() => Promise.resolve(json({}, 401)))
+    await expect(api.listVehicles()).rejects.toThrow()
+    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('include')
+    expect(refused).toHaveBeenCalledTimes(1)
+    // A wrong password does not end a session.
+    await expect(api.login('wrong')).rejects.toMatchObject({ status: 401 })
+    stop()
+    await expect(api.listVehicles()).rejects.toThrow()
+    expect(refused).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a refusal of a request sent before the latest login', async () => {
+    const refused = vi.fn()
+    api.onUnauthorized(refused)
+    let answer: (response: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const old = api.listVehicles()
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await api.login('made-up')
+    answer(json({}, 401))
+    await expect(old).rejects.toThrow()
+    expect(refused).not.toHaveBeenCalled()
+  })
+
+  it('logs in and out', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })))
+    await api.login('made-up')
+    expect(request()).toEqual({
+      url: `${BASE}/api/login`,
+      method: 'POST',
+      body: JSON.stringify({ password: 'made-up' }),
+    })
+    fetchMock.mockClear()
+    await api.logout()
+    expect(request()).toMatchObject({ url: `${BASE}/api/logout`, method: 'POST' })
+    expect(api.googleLoginUrl()).toBe(`${BASE}/api/auth/google`)
+  })
+
+  it('rejects a session answer from another website', async () => {
+    fetchMock.mockResolvedValue(json({}))
+    await expect(api.getSession()).rejects.toThrow()
   })
 
   it('does not send a request before a server is set', async () => {

@@ -1,21 +1,24 @@
 import { CircleAlert, CircleCheck, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useApi } from '../../shared/api/context'
 import { readServerUrl, writeServerUrl } from '../../shared/lib/serverUrl'
 import { writeStorage } from '../../shared/lib/storage'
 import { isOld } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
+import { useSession } from '../../shared/state/session'
 import { useVehicles } from '../../shared/state/vehicles'
 import { Button } from '../../shared/ui/Button'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { Segmented } from '../../shared/ui/Segmented'
 import { OldDataWarning } from '../../shared/ui/states'
+import { useToast } from '../../shared/ui/toast'
 
 type Theme = 'dark' | 'light'
 
 export function SettingsPage() {
   const { vehicles } = useVehicles()
+  const { status } = useSession()
   const now = useNow()
   const old = vehicles?.filter((item) => item.latest && isOld(item.latest.seenAt, now)) ?? []
 
@@ -38,8 +41,37 @@ export function SettingsPage() {
         )}
         <ThemeCard />
         <ServerCard />
+        {status === 'signed-in' && <AccountCard />}
       </div>
     </div>
+  )
+}
+
+function AccountCard() {
+  const { signOut } = useSession()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const leave = async () => {
+    setBusy(true)
+    try {
+      await signOut()
+      await navigate('/') // shows the login page
+    } catch {
+      toast('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง')
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card appear flex flex-wrap items-center justify-between gap-4 p-5">
+      <div>
+        <h2 className="text-lg font-semibold">บัญชี</h2>
+        <p className="text-sm text-ink-muted">ออกจากระบบเฉพาะอุปกรณ์นี้</p>
+      </div>
+      <Button variant="secondary" busy={busy} onClick={() => void leave()}>
+        ออกจากระบบ
+      </Button>
+    </section>
   )
 }
 
@@ -79,12 +111,14 @@ function parseServerUrl(text: string): string | null {
   const url = new URL(text.trim())
   // A URL with a password must not end up in browser storage.
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null
+  // The password would travel unencrypted, except on this machine.
+  if (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null
   return url.href.replace(/\/$/, '')
 }
 
 function ServerCard() {
   const api = useApi()
-  const { reset } = useVehicles()
+  const { check } = useSession()
   const [saved, setSaved] = useState(readServerUrl)
   const [text, setText] = useState(saved ?? '')
   const [status, setStatus] = useState<'idle' | 'busy' | 'ok' | 'failed'>('idle')
@@ -96,8 +130,8 @@ function ServerCard() {
       if (!url) throw new Error('Invalid URL')
       await api.checkHealth(url)
       writeServerUrl(url)
-      // Vehicles from the previous server must not stay on screen.
-      reset()
+      // Starts over with the new server, including the login.
+      void check()
       setSaved(url)
       setText(url)
       setStatus('ok')
