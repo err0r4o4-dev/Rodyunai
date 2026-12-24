@@ -119,7 +119,7 @@ The code appears only this once, so keep it in a password manager. If it is lost
 
 Anyone who has the code of a vehicle can see where it is and where it has been, including before the code was made. Making a new code, canceling it, or deleting the vehicle signs out everyone who used it.
 
-While everything runs on `127.0.0.1`, do not open <http://127.0.0.1:6176> (Macless-Haystack) or other local websites you do not trust in the browser you signed in with. Browsers send the login cookie to every port of the same address.
+While everything runs on `127.0.0.1`, do not open other local websites you do not trust in the browser you signed in with. Browsers send the login cookie to every port of the same address. For the same reason, do not publish port 6176 of Macless-Haystack. The collector reaches it through the Docker network.
 
 ### Tags
 
