@@ -82,7 +82,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Loading | Skeletons for the vehicle list and map area |
 | Empty, no vehicles | "ยังไม่มีรถ" + "เพิ่มรถ" button |
 | Empty, no location | Normal map with "ยังไม่พบตำแหน่ง" on that vehicle |
-| Error | Shared error text. If only tiles fail, show "โหลดภาพแผนที่ไม่สำเร็จ" and keep the list usable |
+| Error | Shared error text. If only tiles fail, show "โหลดภาพแผนที่ไม่สำเร็จ" and keep the list usable. The retry button shows "รอสักครู่" for 15 seconds, then doubles the wait after each retry, up to 5 minutes |
 | Older than 24 hours | Icon and warning in the list and popup |
 
 ## 2. History ("ประวัติ")

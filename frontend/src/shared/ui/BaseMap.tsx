@@ -8,6 +8,10 @@ const TILE_URL = import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.or
 const ATTRIBUTION =
   '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>'
 
+// The free tile server may block heavy use, so repeated retries wait longer each time.
+const RETRY_WAIT_MS = 15_000
+const MAX_RETRY_WAIT_MS = 300_000
+
 function KeepSize() {
   const map = useMap()
   useEffect(() => {
@@ -26,6 +30,9 @@ function Tiles({ onResult }: { onResult: (failed: boolean) => void }) {
       url={TILE_URL}
       attribution={ATTRIBUTION}
       maxZoom={19}
+      // Skips tiles that would only flash by while the map moves.
+      updateWhenIdle
+      updateWhenZooming={false}
       className="map-tiles"
       eventHandlers={{
         tileload: () => void (count.current.loaded += 1),
@@ -51,7 +58,18 @@ type Props = {
 export function BaseMap({ label, center, zoom, ref, children }: Props) {
   const [tilesFailed, setTilesFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [canRetry, setCanRetry] = useState(false)
   const [animate] = useState(() => !prefersReducedMotion())
+
+  useEffect(() => {
+    if (!tilesFailed) return
+    const delay = Math.min(RETRY_WAIT_MS * 2 ** attempt, MAX_RETRY_WAIT_MS)
+    const timer = setTimeout(() => setCanRetry(true), delay)
+    return () => {
+      clearTimeout(timer)
+      setCanRetry(false)
+    }
+  }, [tilesFailed, attempt])
 
   return (
     <section aria-label={label} className="relative isolate size-full">
@@ -76,6 +94,7 @@ export function BaseMap({ label, center, zoom, ref, children }: Props) {
         <ErrorNotice
           className="absolute top-3 right-3 left-16 z-10"
           message="โหลดภาพแผนที่ไม่สำเร็จ"
+          waiting={!canRetry}
           onRetry={() => {
             setTilesFailed(false)
             setAttempt((n) => n + 1)

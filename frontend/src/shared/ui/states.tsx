@@ -15,9 +15,22 @@ export function LoadingLabel() {
   )
 }
 
-type ErrorProps = { onRetry: () => void; busy?: boolean; message?: string; className?: string }
+type ErrorProps = {
+  onRetry: () => void
+  busy?: boolean
+  /** Blocks the retry until a cooldown ends. */
+  waiting?: boolean
+  message?: string
+  className?: string
+}
 
-export function ErrorNotice({ onRetry, busy, message = 'โหลดข้อมูลไม่สำเร็จ', className = '' }: ErrorProps) {
+export function ErrorNotice({
+  onRetry,
+  busy,
+  waiting = false,
+  message = 'โหลดข้อมูลไม่สำเร็จ',
+  className = '',
+}: ErrorProps) {
   return (
     <div
       role="alert"
@@ -27,8 +40,8 @@ export function ErrorNotice({ onRetry, busy, message = 'โหลดข้อม
         <CircleAlert aria-hidden className="size-5 shrink-0" />
         {message}
       </p>
-      <Button variant="secondary" busy={busy} onClick={onRetry}>
-        ลองอีกครั้ง
+      <Button variant="secondary" busy={busy} disabled={waiting} onClick={onRetry}>
+        {waiting ? 'รอสักครู่' : 'ลองอีกครั้ง'}
       </Button>
     </div>
   )
