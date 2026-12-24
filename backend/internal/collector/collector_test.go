@@ -61,12 +61,12 @@ func TestFetch(t *testing.T) {
 	for _, test := range []struct {
 		status int
 		body   string
-	}{{401, ""}, {501, ""}, {504, ""}, {200, "<html>"}, {200, "{}"}, {302, ""}} {
+	}{{200, `{"results":[` + strings.Repeat("0,", maxResponseSize/2) + `0]}`}, {401, ""}, {501, ""}, {504, ""}, {200, "<html>"}, {200, "{}"}, {302, ""}} {
 		status, body = test.status, test.body
 		_, err := client.fetch(context.Background(), "id-1")
 		var failure *fetchError
 		if !errors.As(err, &failure) || (test.status != 200 && failure.status != test.status) {
-			t.Errorf("%d %q: err = %v, want a fetchError with the status", test.status, test.body, err)
+			t.Errorf("%d %.20q: err = %v, want a fetchError with the status", test.status, test.body, err)
 		}
 	}
 }
@@ -116,6 +116,8 @@ func TestCollect(t *testing.T) {
 	}))
 	defer server.Close()
 
+	// Unusual numbers, so that finding one in the log can only mean a leak.
+	lats, lng := []float64{11.2345678, 13.8765432}, 22.3456789
 	seenAt := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	var ids, secrets []string
 	for i, name := range []string{"first-ref", "second-ref"} {
@@ -131,17 +133,17 @@ func TestCollect(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := func(lat float64, seenAt time.Time) report {
-			return report{key.ID(), seal(t, key, lat, 2.5, seenAt)}
+			return report{key.ID(), seal(t, key, lat, lng, seenAt)}
 		}
 		reports[key.ID()] = []report{
-			at(float64(i)+1.25, seenAt), // both vehicles are seen in the same second
+			at(lats[i], seenAt), // both vehicles are seen in the same second
 			{key.ID(), "broken"},
 			{"another id", at(3, seenAt.Add(time.Minute)).Payload},
 			at(3, time.Now().Add(time.Hour)), // would stay the latest until then
 			at(3, seenAt.Add(-3*time.Hour)),  // before the tag was on this vehicle
 			at(float64(i)+1.5, seenAt.Add(-time.Minute)),
 		}
-		ids, secrets = append(ids, v.ID), append(secrets, encoded, key.ID(), name)
+		ids, secrets = append(ids, v.ID), append(secrets, encoded, key.ID(), name, reports[key.ID()][0].Payload)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE tags SET created_at = $1`, seenAt.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
@@ -160,20 +162,20 @@ func TestCollect(t *testing.T) {
 				t.Fatalf("vehicle %d has %d locations, err = %v, want 2", i, len(got), err)
 			}
 			latest := got[0]
-			if latest.Lat != float64(i)+1.25 || latest.Lng != 2.5 || latest.AccuracyM != 40 ||
+			if latest.Lat != lats[i] || latest.Lng != lng || latest.AccuracyM != 40 ||
 				!latest.SeenAt.Equal(seenAt) || latest.Source != "apple" {
 				t.Errorf("vehicle %d: latest = %+v", i, latest)
 			}
 		}
 	}
 	for range 2 { // the second cycle gets the same reports again
-		if err := c.cycle(ctx); err != nil {
+		if _, err := c.cycle(ctx); err != nil {
 			t.Fatal(err)
 		}
 		check()
 	}
-	if !strings.Contains(logs.String(), "received=6 saved=2 duplicate=0 discarded=4") ||
-		!strings.Contains(logs.String(), "received=6 saved=0 duplicate=2 discarded=4") {
+	if !strings.Contains(logs.String(), "received=6 saved=2 duplicate=0 discarded=3 unreadable=1") ||
+		!strings.Contains(logs.String(), "received=6 saved=0 duplicate=2 discarded=3 unreadable=1") {
 		t.Errorf("the counts are missing from the log:\n%s", logs)
 	}
 
@@ -182,14 +184,14 @@ func TestCollect(t *testing.T) {
 		t.Error("LastSuccess is not set after a good cycle")
 	}
 	down = true
-	if err := c.cycle(ctx); err == nil {
+	if _, err := c.cycle(ctx); err == nil {
 		t.Error("the cycle succeeded while the endpoint was down")
 	}
 	check() // the API can still read what was saved
 	if !c.LastSuccess().Equal(success) {
 		t.Error("LastSuccess changed after a failed cycle")
 	}
-	for _, secret := range append(secrets, "1.25", "2.5") {
+	for _, secret := range append(secrets, "11.23", "13.87", "22.34") {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("the log contains private data (%d characters)", len(secret))
 		}
@@ -245,6 +247,44 @@ func TestRunSchedule(t *testing.T) {
 	}
 }
 
+// Only a good fetch may shorten the wait: other errors say nothing about the endpoint.
+func TestBackoffSurvivesOtherErrors(t *testing.T) {
+	captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var at []time.Duration
+		c := newFake(t, 1, func() ([]report, error) { return nil, &fetchError{reason: "timeout"} })
+		load := c.loadKey
+		c.loadKey = func(ref string) (Key, error) {
+			at = append(at, time.Since(start)/time.Minute)
+			if len(at) == 3 {
+				return Key{}, errors.New("no key file")
+			}
+			return load(ref)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Hour)
+		defer cancel()
+		c.Run(ctx)
+		if want := []time.Duration{2, 32, 92, 152, 272}; !slices.Equal(at, want) {
+			t.Errorf("cycles at minutes %d, want %d", at, want)
+		}
+	})
+}
+
+func TestUnreadableReportsAreNotASuccess(t *testing.T) {
+	logs := captureLogs(t)
+	c := newFake(t, 1, func() ([]report, error) { return []report{{vectorID, "broken"}}, nil })
+	fetched, err := c.cycle(t.Context())
+	if !fetched || err == nil || !c.LastSuccess().IsZero() || !strings.Contains(logs.String(), "level=WARN") {
+		t.Errorf("fetched = %v, err = %v, log: %s", fetched, err, logs)
+	}
+	// Reports of other tags say nothing about this key.
+	c.fetch = func(context.Context, string) ([]report, error) { return []report{{"other", "broken"}}, nil }
+	if _, err := c.cycle(t.Context()); err != nil || c.LastSuccess().IsZero() {
+		t.Errorf("another tag's report: err = %v, want a success", err)
+	}
+}
+
 func TestCycleSpacesTagsAndStopsAtTheFirstFailure(t *testing.T) {
 	captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -255,7 +295,7 @@ func TestCycleSpacesTagsAndStopsAtTheFirstFailure(t *testing.T) {
 			}
 			return nil, nil
 		})
-		if err := c.cycle(t.Context()); err == nil || calls != 2 || time.Since(start) != 5*time.Second {
+		if _, err := c.cycle(t.Context()); err == nil || calls != 2 || time.Since(start) != 5*time.Second {
 			t.Errorf("err = %v, calls = %d after %v, want an error and 2 calls 5s apart", err, calls, time.Since(start))
 		}
 	})
@@ -267,7 +307,7 @@ func TestCycleWithoutAUsableTag(t *testing.T) {
 	fetch := func() ([]report, error) { fetched++; return nil, nil }
 
 	none := newFake(t, 0, fetch)
-	if err := none.cycle(t.Context()); err != nil || !none.LastSuccess().IsZero() || fetched != 0 {
+	if _, err := none.cycle(t.Context()); err != nil || !none.LastSuccess().IsZero() || fetched != 0 {
 		t.Errorf("no tags: err = %v, calls = %d, want nothing to happen", err, fetched)
 	}
 
@@ -281,7 +321,7 @@ func TestCycleWithoutAUsableTag(t *testing.T) {
 		}
 		return load(ref)
 	}
-	if err := c.cycle(t.Context()); err == nil || fetched != 1 || !c.LastSuccess().IsZero() {
+	if _, err := c.cycle(t.Context()); err == nil || fetched != 1 || !c.LastSuccess().IsZero() {
 		t.Errorf("missing key: err = %v, calls = %d, want an error and 1 call", err, fetched)
 	}
 }
@@ -290,7 +330,7 @@ func TestDatabaseErrorDoesNotSlowTheSchedule(t *testing.T) {
 	captureLogs(t)
 	c := newFake(t, 1, func() ([]report, error) { return []report{{vectorID, vector88}}, nil })
 	c.locations = fakeLocations{errors.New("database down")}
-	err := c.cycle(t.Context())
+	_, err := c.cycle(t.Context())
 	var failure *fetchError
 	if err == nil || errors.As(err, &failure) || !c.LastSuccess().IsZero() {
 		t.Errorf("err = %v, want an error that is not from the endpoint", err)

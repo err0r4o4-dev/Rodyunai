@@ -75,7 +75,7 @@ func serve(ctx context.Context) error {
 
 	reports := collector.New(c.HaystackURL, c.TagKeysDir, vehicles, locations)
 	if c.HaystackURL == "" {
-		slog.Info("the collector is off because HAYSTACK_URL is not set")
+		slog.Info("the collector is off")
 	} else {
 		go reports.Run(ctx)
 	}

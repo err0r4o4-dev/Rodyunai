@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -63,8 +64,8 @@ func seal(t *testing.T, key Key, lat, lng float64, seenAt time.Time) string {
 	sharedX, _ := curve.ScalarMult(tagX, tagY, d.Bytes())
 	derived := sha256.Sum256(slices.Concat(sharedX.FillBytes(make([]byte, 28)), []byte{0, 0, 0, 1}, point))
 
-	plain := binary.BigEndian.AppendUint32(nil, uint32(int32(lat*1e7)))
-	plain = binary.BigEndian.AppendUint32(plain, uint32(int32(lng*1e7)))
+	plain := binary.BigEndian.AppendUint32(nil, uint32(int32(math.Round(lat*1e7))))
+	plain = binary.BigEndian.AppendUint32(plain, uint32(int32(math.Round(lng*1e7))))
 	plain = append(plain, 40, 0)
 	block, err := aes.NewCipher(derived[:16])
 	if err != nil {

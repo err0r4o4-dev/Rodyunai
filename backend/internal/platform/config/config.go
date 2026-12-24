@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -28,8 +29,17 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is not set")
 	}
-	if c.HaystackURL != "" && c.TagKeysDir == "" {
-		return Config{}, errors.New("TAG_KEYS_DIR is not set")
+	if c.HaystackURL == "off" { // unlike an empty value, this survives every shell
+		c.HaystackURL = ""
+	}
+	if c.HaystackURL != "" {
+		u, err := url.Parse(c.HaystackURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return Config{}, errors.New("HAYSTACK_URL must be an http or https URL, or off")
+		}
+		if c.TagKeysDir == "" {
+			return Config{}, errors.New("TAG_KEYS_DIR is not set")
+		}
 	}
 	for origin := range strings.SplitSeq(os.Getenv("ALLOWED_ORIGINS"), ",") {
 		if origin = strings.TrimSpace(origin); origin != "" {

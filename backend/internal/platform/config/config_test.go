@@ -43,3 +43,26 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 		t.Fatal("Load succeeded without DATABASE_URL")
 	}
 }
+
+func TestCollectorSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user@db/name")
+	t.Setenv("DATABASE_PASSWORD_FILE", "")
+	for _, test := range []struct {
+		url, dir, want string
+		ok             bool
+	}{
+		{"", "", "", true},
+		{"off", "", "", true},
+		{"https://haystack.test", "/keys", "https://haystack.test", true},
+		{"http://haystack.test", "", "", false},
+		{"haystack.test:6176", "/keys", "", false},
+		{"ftp://haystack.test", "/keys", "", false},
+		{"http://", "/keys", "", false},
+	} {
+		t.Setenv("HAYSTACK_URL", test.url)
+		t.Setenv("TAG_KEYS_DIR", test.dir)
+		if got, err := Load(); (err == nil) != test.ok || got.HaystackURL != test.want {
+			t.Errorf("%q: HaystackURL = %q, err = %v", test.url, got.HaystackURL, err)
+		}
+	}
+}

@@ -15,7 +15,7 @@ import (
 const (
 	// The endpoint itself waits up to 70 seconds for Apple.
 	fetchTimeout    = 90 * time.Second
-	maxResponseSize = 16 << 20
+	maxResponseSize = 4 << 20
 	reportDays      = 7
 )
 
@@ -44,7 +44,11 @@ type client struct {
 }
 
 func newClient(url string) *client {
+	// The endpoint is always nearby, so a proxy set for the internet must not see this.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
 	return &client{url, &http.Client{
+		Transport:     transport,
 		Timeout:       fetchTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}

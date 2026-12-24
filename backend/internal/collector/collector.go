@@ -25,6 +25,8 @@ const (
 
 	// A report from the future would stay the latest location until that time.
 	maxClockSkew = 10 * time.Minute
+	// A database that hangs must not stop the collector silently.
+	databaseTimeout = time.Minute
 	// Warn the owner after this many refusals in a row.
 	rejectedLimit = 3
 )
@@ -73,19 +75,23 @@ func (c *Collector) LastSuccess() time.Time {
 func (c *Collector) Run(ctx context.Context) {
 	wait, failures, rejected := startDelay, 0, 0
 	for sleep(ctx, wait) {
-		err := c.cycle(ctx)
+		fetched, err := c.cycle(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		wait = interval
 		var failure *fetchError
-		if !errors.As(err, &failure) {
+		failed := errors.As(err, &failure)
+		if failed {
+			failures++
+		} else if fetched {
 			failures, rejected = 0, 0
-			continue
-		}
-		failures++
+		} // otherwise nothing was asked, so the endpoint may still be failing
+		wait = interval
 		for range failures {
 			wait = min(wait*2, maxBackoff)
+		}
+		if !failed {
+			continue
 		}
 		if failure.status != http.StatusNotImplemented {
 			rejected = 0
@@ -97,15 +103,15 @@ func (c *Collector) Run(ctx context.Context) {
 }
 
 // cycle collects every tag once. It stops at the first endpoint error, because the next
-// tag would most likely fail too.
-func (c *Collector) cycle(ctx context.Context) error {
-	tags, err := c.tags.Tags(ctx, source)
+// tag would most likely fail too. fetched reports whether the endpoint was asked.
+func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
+	listing, cancel := context.WithTimeout(ctx, databaseTimeout)
+	tags, err := c.tags.Tags(listing, source)
+	cancel()
 	if err != nil {
 		slog.Error("could not list the tags", "error", err)
-		return err
+		return false, err
 	}
-	var problems error
-	fetched := false
 	for _, tag := range tags {
 		key, err := c.loadKey(tag.KeyRef)
 		if err != nil {
@@ -114,7 +120,7 @@ func (c *Collector) cycle(ctx context.Context) error {
 			continue
 		}
 		if fetched && !sleep(ctx, c.gap) {
-			return ctx.Err()
+			return fetched, ctx.Err()
 		}
 		fetched = true
 		started := time.Now()
@@ -123,23 +129,33 @@ func (c *Collector) cycle(ctx context.Context) error {
 			if ctx.Err() == nil {
 				slog.Error("could not fetch reports", "tag", tag.ID, "duration", time.Since(started), "error", err)
 			}
-			return errors.Join(problems, err)
+			return fetched, errors.Join(problems, err)
 		}
 		problems = errors.Join(problems, c.save(ctx, tag, key, reports, started))
 	}
 	if fetched && problems == nil {
 		c.lastSuccess.Store(time.Now().UnixMilli())
 	}
-	return problems
+	return fetched, problems
 }
 
 func (c *Collector) save(ctx context.Context, tag vehicle.Tag, key Key, reports []report, started time.Time) error {
-	var saved, duplicate, discarded int
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	var saved, duplicate, discarded, foreign, unreadable, unsaved int
 	var problem error
 	for _, r := range reports {
+		if r.ID != key.ID() {
+			foreign++
+			discarded++
+			continue
+		}
 		s, err := key.open(r.Payload)
-		if err != nil || r.ID != key.ID() ||
-			s.SeenAt.After(time.Now().Add(maxClockSkew)) ||
+		if err != nil {
+			unreadable++
+			continue
+		}
+		if s.SeenAt.After(time.Now().Add(maxClockSkew)) ||
 			s.SeenAt.Before(tag.LinkedAt) { // the tag was somewhere else then
 			discarded++
 			continue
@@ -150,6 +166,7 @@ func (c *Collector) save(ctx context.Context, tag vehicle.Tag, key Key, reports 
 		switch {
 		case err != nil:
 			problem = err
+			unsaved++
 		case added:
 			saved++
 		default:
@@ -157,10 +174,16 @@ func (c *Collector) save(ctx context.Context, tag vehicle.Tag, key Key, reports 
 		}
 	}
 	slog.Info("collected reports", "tag", tag.ID, "received", len(reports), "saved", saved,
-		"duplicate", duplicate, "discarded", discarded, "duration", time.Since(started))
+		"duplicate", duplicate, "discarded", discarded, "unreadable", unreadable, "duration", time.Since(started))
 	if problem != nil {
 		slog.Error("could not save some locations", "tag", tag.ID,
-			"count", len(reports)-saved-duplicate-discarded, "error", problem)
+			"count", unsaved, "error", problem)
+	}
+	if unreadable > 0 {
+		slog.Warn("some reports of this tag could not be read", "tag", tag.ID, "count", unreadable)
+		if unreadable == len(reports)-foreign {
+			problem = errors.Join(problem, errors.New("no report of this tag could be read: the key or the format is wrong"))
+		}
 	}
 	return problem
 }

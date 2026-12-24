@@ -96,8 +96,8 @@ docker compose exec api /server link-tag -vehicle <vehicle-id> -source apple -ke
 
 The collector asks Macless-Haystack for reports every 15 minutes, starting 2 minutes after the server starts. It sends nothing until a tag is linked.
 
-1. Copy the `.keys` file of the tag to `secrets/tags/<key-name>.keys`. Do not open it or paste its content anywhere.
-2. Start the API, then let Macless-Haystack join its network. Repeat the second command if that container is created again.
+1. Create the folder with `New-Item -ItemType Directory -Force secrets/tags`, then copy the `.keys` file of the tag to `secrets/tags/<key-name>.keys`. Do not open it or paste its content anywhere.
+2. Start the API, then let Macless-Haystack join its network. Repeat the second command after every `docker compose down`, or if that container is created again.
 
    ```powershell
    docker compose up -d --build --wait
@@ -111,7 +111,16 @@ The collector asks Macless-Haystack for reports every 15 minutes, starting 2 min
    docker compose logs api --tail 20
    ```
 
-Before `docker compose down`, run `docker network disconnect rodyunai_haystack rodyunai-haystack`. To turn the collector off, set `$env:HAYSTACK_URL = ""` before `docker compose up`.
+Before `docker compose down`, run `docker network disconnect rodyunai_haystack rodyunai-haystack`.
+
+After errors the collector waits longer, up to 6 hours. Once the cause is fixed, `docker compose restart api` makes it try again in 2 minutes.
+
+To turn the collector off, run the commands below and check that the log says `the collector is off`. The setting lasts only for that terminal, so set it again before every `docker compose up`.
+
+```powershell
+$env:HAYSTACK_URL = "off"
+docker compose up -d
+```
 
 ## Documents
 
