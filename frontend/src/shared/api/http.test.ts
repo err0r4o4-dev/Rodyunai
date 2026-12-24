@@ -97,7 +97,7 @@ describe('http client', () => {
     await expect(api.listVehicles()).rejects.toThrow()
     expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('include')
     expect(refused).toHaveBeenCalledTimes(1)
-    // A wrong password does not end a session.
+    // A wrong code does not end a session.
     await expect(api.login('wrong')).rejects.toMatchObject({ status: 401 })
     stop()
     await expect(api.listVehicles()).rejects.toThrow()
@@ -137,17 +137,36 @@ describe('http client', () => {
     expect(request()).toEqual({
       url: `${BASE}/api/login`,
       method: 'POST',
-      body: JSON.stringify({ password: 'made-up' }),
+      body: JSON.stringify({ code: 'made-up' }),
     })
     fetchMock.mockClear()
     await api.logout()
     expect(request()).toMatchObject({ url: `${BASE}/api/logout`, method: 'POST' })
-    expect(api.googleLoginUrl()).toBe(`${BASE}/api/auth/google`)
   })
 
   it('rejects a session answer from another website', async () => {
     fetchMock.mockResolvedValue(json({}))
-    await expect(api.getSession()).rejects.toThrow()
+    await expect(api.getRole()).rejects.toThrow()
+  })
+
+  it.each(['owner', 'viewer', null])('reads the role %s', async (role) => {
+    fetchMock.mockResolvedValue(json({ role }))
+    expect(await api.getRole()).toBe(role)
+  })
+
+  it('manages the code of a vehicle', async () => {
+    const url = `${BASE}/api/vehicles/a/access-code`
+    fetchMock.mockResolvedValueOnce(json({ createdAt: null }))
+    expect(await api.getAccessCode('a')).toBeNull()
+    expect(request()).toMatchObject({ url, method: 'GET' })
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce(json({ code: 'made-up' }, 201))
+    expect(await api.createAccessCode('a')).toBe('made-up')
+    expect(request()).toMatchObject({ url, method: 'POST' })
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await api.deleteAccessCode('a')
+    expect(request()).toMatchObject({ url, method: 'DELETE' })
   })
 
   it('does not send a request before a server is set', async () => {

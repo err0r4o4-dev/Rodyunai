@@ -23,10 +23,11 @@ ESP32 → มือถือที่ผ่าน → Apple → Macless-Haystack
 ```text
 frontend/src/
   app/                 router, provider, layout
-  features/            map, history, vehicles, settings
+  features/            login, map, history, vehicles, settings
   shared/              ui, api, types, lib ที่ใช้ร่วมกัน
 backend/
   cmd/server/          จุดเริ่มโปรแกรม
+  internal/auth/       รหัสและ session
   internal/vehicle/    รถและแท็ก
   internal/location/   ตำแหน่งและประวัติ
   internal/collector/  ดึง ถอดรหัส บันทึก
@@ -73,7 +74,7 @@ type Location = {
 - `color` เป็น `#RRGGBB`
 - `seenAt`, `from`, `to` เป็น ISO 8601 ที่มี timezone ช่วงเวลาคือ `from <= seenAt < to`
 - `latest` เลือก `seenAt` ใหม่ที่สุดจากทุก `source`
-- error เป็น `{ "error": { "code": "...", "message": "..." } }` ใช้ 400 ข้อมูลไม่ถูกต้อง, 404 ไม่พบรถ, 500 ระบบผิดพลาด, 503 `/api/health` เมื่อ database ใช้ไม่ได้, 403 เมื่อเว็บนอก `ALLOWED_ORIGINS` สั่งแก้ข้อมูล
+- error เป็น `{ "error": { "code": "...", "message": "..." } }` ใช้ 400 ข้อมูลไม่ถูกต้อง, 401 ไม่มี session หรือรหัสผิด, 403 รหัสของรถไม่มีสิทธิ์, 404 ไม่พบรถ, 500 ระบบผิดพลาด, 503 `/api/health` เมื่อ database ใช้ไม่ได้, 403 เมื่อเว็บนอก `ALLOWED_ORIGINS` สั่งแก้ข้อมูล
 - POST และ PATCH ไม่รับ field ที่ไม่รู้จักหรือ `null`, ชื่อรถยาว 1-60 ตัวอักษร
 - `/api/health` คืน `{ "status": "ok", "collectorLastSuccessAt": ISO หรือ null }` เป็นเวลาที่ดึงครบทุกแท็กโดยไม่มี error ครั้งล่าสุด เป็น `null` เมื่อยังไม่เคยสำเร็จตั้งแต่เปิด server และ API ยังนับว่าปกติแม้ collector ล่ม
 - "วันนี้" คิดตาม `Asia/Bangkok` และ frontend แปลงเป็น `from`/`to`
@@ -85,6 +86,8 @@ type Location = {
 | `vehicles` | `id`, `name`, `type`, `color`, `created_at`, `updated_at` |
 | `tags` | `id`, `vehicle_id`, `source`, `key_ref`, `created_at` |
 | `locations` | `id`, `vehicle_id`, `lat`, `lng`, `accuracy_m`, `seen_at`, `source`, `received_at` |
+| `access_codes` | `id`, `vehicle_id`, `code_hash`, `created_at` |
+| `sessions` | `token_hash`, `created_at`, `expires_at`, `code_id` |
 
 - เวลาใช้ `timestamptz` และเก็บเป็น UTC
 - `tags.key_ref` เป็นชื่ออ้างอิงของ key ไม่ใช่ค่า key และไม่ส่งออกทาง API ยาวไม่เกิน 32 ตัวอักษร จึงใส่ค่า key จริงโดยพลาดไม่ได้
@@ -93,82 +96,9 @@ type Location = {
 - ลบประวัติที่เก่ากว่า 90 วันตอนเปิด server และทุก 24 ชั่วโมง แต่เก็บตำแหน่งล่าสุดของรถแต่ละคันไว้เสมอ ไม่เช่นนั้นรถที่จอดนานจะกลายเป็น "ไม่เคยพบ"
 - ตรวจ `lat`, `lng`, `type`, `source` ด้วย check constraint
 
-## Login (เจ้าของอนุมัติแบบเมื่อ 2026-12-25)
+## เข้าใช้ด้วยรหัส (เจ้าของอนุมัติเมื่อ 2026-12-25)
 
-เป้าหมาย: ให้เจ้าของคนเดียวเข้าใช้เว็บและ API ได้ และปิดความเสี่ยงที่ Macless-Haystack เรียก API ของเราได้ ไม่ทำระบบหลายผู้ใช้ สมัครสมาชิก หรือกู้รหัสผ่านทางอีเมล
-
-แนวทางที่เจ้าของเลือก: รหัสผ่านคู่กับ Google ทั้งสองทางได้ session แบบเดียวกัน ถ้าทางหนึ่งใช้ไม่ได้ยังเข้าอีกทางได้ แลกกับการตั้งค่าใน Google Cloud และมีช่องทางเข้าที่ต้องดูแลเพิ่มหนึ่งทาง ที่ไม่เลือกคือใช้รหัสผ่านอย่างเดียว หรือ Google อย่างเดียว
-
-### API ที่เพิ่ม
-
-| Method | Path | ผล |
-| --- | --- | --- |
-| GET | `/api/session` | 200 `{ "authenticated": boolean, "googleEnabled": boolean }` |
-| POST | `/api/login` | รับ `{ "password": string }` คืน 204 พร้อม cookie, 401 รหัสผิด, 429 ลองบ่อยเกินไป |
-| POST | `/api/logout` | 204 และลบ session |
-| GET | `/api/auth/google` | 302 ไป Google |
-| GET | `/api/auth/google/callback` | 302 กลับหน้าเว็บ ไม่ว่าสำเร็จหรือไม่ |
-
-- endpoint อื่นทั้งหมดคืน 401 ถ้าไม่มี session รวมถึง endpoint ที่เพิ่มในอนาคต
-- `/api/health` เปิดให้เรียกได้ แต่คืน `collectorLastSuccessAt` เฉพาะเมื่อ login แล้ว
-
-### Session
-
-- token สุ่ม 32 bytes เก็บใน database เฉพาะ SHA-256 อายุ 30 วัน ลบตัวที่หมดอายุทุกวัน
-- cookie เป็น `HttpOnly`, `SameSite=Lax` และเป็น `Secure` เมื่อใช้ HTTPS
-- CORS อนุญาต credentials เฉพาะ `ALLOWED_ORIGINS` และยังใช้การกันคำสั่งข้ามเว็บที่มีอยู่
-
-### รหัสผ่าน
-
-- เจ้าของตั้งด้วยคำสั่ง `set-password` ที่รับค่าทาง stdin ยาวอย่างน้อย 12 ตัวอักษร ตั้งใหม่แล้วทุกอุปกรณ์หลุดจากระบบ
-- เก็บแบบ PBKDF2-HMAC-SHA256 600,000 รอบ พร้อม salt ด้วย `crypto/pbkdf2` ใน standard library
-- ผิดติดกัน 5 ครั้งให้พัก 1 นาที แล้วเพิ่มขึ้นจนถึง 15 นาที นับรวมทั้งระบบ ไม่แยกตาม IP เพราะผ่าน Docker แล้ว IP ไม่น่าเชื่อถือ ระหว่างพักยังเข้าด้วย Google ได้
-- ข้อจำกัดที่ต้องแก้ก่อน deploy: ใครก็ตามที่เรียก API ได้ใส่รหัสผิดเรื่อยๆ จนเจ้าของเข้าด้วยรหัสผ่านไม่ได้ ถ้าไม่ได้เปิด Google ไว้จะเข้าไม่ได้เลย ระหว่างใช้ในเครื่องให้ restart API เพื่อเลิกพัก
-- ถ้ายังไม่ตั้งรหัสผ่าน จะเข้าด้วยรหัสผ่านไม่ได้ และข้อมูลยังถูกล็อก
-
-### Google
-
-- ใช้ authorization code flow พร้อม PKCE, `state` และ `nonce` ขอเฉพาะ `openid email` และไม่เก็บ token ของ Google
-- เขียนด้วย standard library backend แลก code กับ Google โดยตรงผ่าน HTTPS แล้วตรวจ `iss`, `aud`, `exp`, `nonce`, `email` และ `email_verified`
-- เข้าได้เฉพาะอีเมล `@gmail.com` หนึ่งบัญชีที่เจ้าของกำหนด
-- ถ้า Google ตอบว่าไม่ผ่านด้วยเหตุใดก็ตาม กลับหน้าเว็บพร้อม `?login=failed` และบอกเหตุผลเฉพาะใน log
-- client ID, client secret และอีเมลที่อนุญาตอยู่ใน `.env` ซึ่งเจ้าของใส่เอง ถ้าใส่ไม่ครบ ให้ปิดทางนี้และซ่อนปุ่ม
-- image ปัจจุบันไม่มี CA certificates จึงต้องเพิ่ม ไม่เช่นนั้นจะต่อ HTTPS ไป Google ไม่ได้
-
-### ค่าที่ต้องตั้ง
-
-`PUBLIC_URL` คือที่อยู่ของ API และ `WEB_URL` คือที่อยู่ของเว็บ server ไม่เริ่มทำงานถ้าใช้ `http` กับที่อยู่อื่นที่ไม่ใช่เครื่องตัวเอง
-
-### ข้อจำกัดระหว่างใช้ในเครื่อง
-
-cookie แยกตาม host แต่ไม่แยกตาม port ระหว่างที่ใช้ `127.0.0.1` เว็บอื่นที่เปิดบน `127.0.0.1` ในเบราว์เซอร์เดียวกัน รวมถึง port 6176 ของ Macless-Haystack จึงได้รับ cookie นี้ด้วย ปัญหานี้หมดไปเมื่อ deploy ด้วยชื่อ host ของตัวเอง
-
-### Database
-
-migration `0002` เพิ่ม 2 ตาราง ไม่แก้ตารางเดิม
-
-| ตาราง | คอลัมน์ |
-| --- | --- |
-| `owner_password` | มีได้แถวเดียว: `salt`, `hash`, `iterations`, `updated_at` |
-| `sessions` | `token_hash`, `created_at`, `expires_at` |
-
-### เว็บ
-
-- หน้า login มีช่องรหัสผ่านและปุ่ม Google พร้อมสถานะกำลังโหลด รหัสผิด ลองบ่อยเกินไป และต่อ server ไม่ได้
-- หน้าตั้งค่าเปิดได้ก่อน login เพราะต้องใช้ตั้ง URL ของ server และเพิ่มปุ่มออกจากระบบ
-- ได้ 401 ระหว่างใช้งาน ให้ล้างข้อมูลรถบนจอแล้วกลับหน้า login
-- ระหว่างพัฒนาให้เปิดเว็บและตั้ง server ด้วย `127.0.0.1` ทั้งคู่ เพราะ `localhost` นับเป็นคนละเว็บ และ cookie จะไม่ถูกส่ง
-
-### เกณฑ์ว่าเสร็จ
-
-- test ครอบคลุมทุก endpoint ที่ไม่มี session, session หมดอายุ, logout, การพักเมื่อรหัสผิด และ callback ของ Google ที่ `state`, `nonce`, `aud` หรืออีเมลไม่ตรง โดยใช้ Google จำลอง
-- เรียก API จาก container อื่นโดยไม่ login แล้วได้ 401
-- log และ response ไม่มีรหัสผ่าน token, client secret หรืออีเมล
-- ผู้ตรวจอิสระที่เจ้าของอนุญาตตรวจแล้ว และเจ้าของลอง login ด้วย Google จริง
-
-## เข้าใช้ด้วยรหัส (ร่าง 2026-12-25 รอเจ้าของอนุมัติให้เขียนโค้ด)
-
-เจ้าของเลือกเมื่อ 2026-12-25 ให้เลิกใช้รหัสผ่านและ Google แล้วเข้าด้วยรหัสช่องเดียว เมื่อทำเสร็จ หัวข้อนี้แทนหัวข้อ "Login" ทั้งหมด ระหว่างนี้ระบบจริงยังเป็นไปตามหัวข้อ "Login"
+เจ้าของเลือกเมื่อ 2026-12-25 ให้เลิกใช้รหัสผ่านและ Google ที่ทำไว้ก่อนหน้า แล้วเข้าด้วยรหัสช่องเดียว
 
 ทางเลือกที่ไม่ใช้: มีแค่รหัสของรถ (เจ้าของต้องจัดการรถด้วยคำสั่งบน server) และรหัสเดียวกันทุกคน (ใครมีรหัสก็ลบรถได้)
 
@@ -192,42 +122,47 @@ migration `0002` เพิ่ม 2 ตาราง ไม่แก้ตาร�
 - รหัสเจ้าของมี 1 รหัส สร้างด้วยคำสั่ง `new-owner-code` บน server ซึ่งแสดงบนจอเท่านั้น ไม่ลง log
 - รถหนึ่งคันมีได้ 1 รหัส ใช้ได้หลายคน เจ้าของสร้างบนเว็บ
 - สร้างใหม่ ยกเลิก หรือลบรถ ทำให้ทุกเครื่องที่ใช้รหัสเดิมหลุดทันที ไม่กระทบรหัสอื่น
+- ใส่รหัสที่ถูกแต่ละครั้งเพิ่ม session 1 แถวโดยไม่จำกัดจำนวน คนที่มีรหัสจึงทำให้ database โตได้ ต้องตัดสินใจก่อน deploy
 - ไม่มีการพักเมื่อใส่ผิด เพราะรหัสสุ่มยาวเกินกว่าจะเดาได้ จึงไม่มีใครทำให้เจ้าของเข้าไม่ได้
 
 ### Session
 
-ใช้แบบเดิม: token สุ่ม 32 bytes เก็บเฉพาะ SHA-256 อายุ 30 วัน cookie, CORS และการกันคำสั่งข้ามเว็บเหมือนเดิม
+- token สุ่ม 32 bytes เก็บใน database เฉพาะ SHA-256 อายุ 30 วัน ลบตัวที่หมดอายุทุกวัน
+- cookie เป็น `HttpOnly`, `SameSite=Lax` และเป็น `Secure` เมื่อใช้ HTTPS
+- CORS อนุญาต credentials เฉพาะ `ALLOWED_ORIGINS` และกันคำสั่งแก้ข้อมูลจากเว็บอื่น
+- `PUBLIC_URL` คือที่อยู่ของ API server ไม่เริ่มทำงานถ้าใช้ `http` กับที่อยู่อื่นที่ไม่ใช่เครื่องตัวเอง
+
+ข้อจำกัดระหว่างใช้ในเครื่อง: cookie แยกตาม host แต่ไม่แยกตาม port เว็บอื่นที่เปิดบน `127.0.0.1` ในเบราว์เซอร์เดียวกัน รวมถึง port 6176 ของ Macless-Haystack จึงได้รับ cookie นี้ด้วย ปัญหานี้หมดไปเมื่อ deploy ด้วยชื่อ host ของตัวเอง
 
 ### API
 
 | Method | Path | ผล |
 | --- | --- | --- |
-| GET | `/api/session` | 200 `{ "role": "owner" \| "viewer" \| null }` แทนรูปแบบเดิม |
-| POST | `/api/login` | รับ `{ "code": string }` แทนรหัสผ่าน คืน 204 พร้อม cookie หรือ 401 |
-| POST | `/api/logout` | เหมือนเดิม |
+| GET | `/api/session` | 200 `{ "role": "owner" \| "viewer" \| null }` |
+| POST | `/api/login` | รับ `{ "code": string }` คืน 204 พร้อม cookie หรือ 401 |
+| POST | `/api/logout` | 204 และลบ session |
 | GET | `/api/vehicles/:id/access-code` | 200 `{ "createdAt": ISO หรือ null }` ไม่คืนรหัส |
 | POST | `/api/vehicles/:id/access-code` | 201 `{ "code": string }` และยกเลิกรหัสเดิม |
 | DELETE | `/api/vehicles/:id/access-code` | 204 |
 
-ลบ `/api/auth/google` และ `/api/auth/google/callback`
+`/api/health` คืน `collectorLastSuccessAt` เฉพาะเมื่อเข้าด้วยรหัสเจ้าของ
 
 ### Database
 
-migration `0003`:
+migration `0002` เพิ่มตาราง `sessions` (`token_hash`, `created_at`, `expires_at`) และ migration `0003`:
 
 - เพิ่มตาราง `access_codes` (`id`, `vehicle_id`, `code_hash`, `created_at`) โดย `vehicle_id` เป็น `null` สำหรับรหัสเจ้าของ และห้ามซ้ำ
 - `sessions` เพิ่ม `code_id` ลบรหัสแล้ว session ถูกลบตาม
 - **ลบ** ตาราง `owner_password` และ session เดิมทั้งหมด ทุกเครื่องต้องใส่รหัสใหม่ ไม่กระทบ `vehicles`, `tags` และ `locations`
-
-### สิ่งที่ลบออก
-
-โค้ดรหัสผ่านและการพัก, โค้ด Google, ค่า `GOOGLE_...`, CA certificates ใน image และคำสั่ง `set-password`
 
 ### เว็บ
 
 - หน้าเข้าใช้มีช่อง "รหัส" ช่องเดียว ใช้ได้ทั้งสองแบบ
 - การ์ดรถของเจ้าของมีปุ่ม "แชร์" สำหรับสร้าง คัดลอก และยกเลิกรหัส พร้อมเตือนว่าใครมีรหัสก็เห็นตำแหน่งและประวัติของรถ
 - คนที่ใช้รหัสของรถไม่เห็นปุ่มเพิ่ม แก้ไข ลบ และแชร์
+- หน้าตั้งค่าเปิดได้ก่อนใส่รหัส เพราะต้องใช้ตั้ง URL ของ server
+- ได้ 401 ระหว่างใช้งาน ให้ล้างข้อมูลรถบนจอแล้วกลับหน้าใส่รหัส
+- ระหว่างพัฒนาให้เปิดเว็บและตั้ง server ด้วย `127.0.0.1` ทั้งคู่ เพราะ `localhost` นับเป็นคนละเว็บ และ cookie จะไม่ถูกส่ง
 
 ### เกณฑ์ว่าเสร็จ
 

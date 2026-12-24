@@ -3,49 +3,45 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
+	"rodyunai/backend/internal/platform/apperr"
 	"rodyunai/backend/internal/platform/database/dbtest"
-)
-
-const (
-	password = "made-up-password"
-	owner    = "owner.test@gmail.com"
-	clientID = "client-id"
-	secret   = "made-up-secret"
+	"rodyunai/backend/internal/vehicle"
 )
 
 type site struct {
-	t       *testing.T
-	service *Service
-	handler http.Handler
-	now     time.Time
+	t        *testing.T
+	service  *Service
+	vehicles *vehicle.Service
+	handler  http.Handler
 }
 
-func newSite(t *testing.T, publicURL string, google Google) *site {
+func newSite(t *testing.T, publicURL string) *site {
 	t.Helper()
-	s := &site{t: t, now: time.Now()}
-	s.service = New(dbtest.New(t), publicURL, "http://web.test", google)
-	s.service.now = func() time.Time { return s.now }
+	pool := dbtest.New(t)
+	s := &site{t: t, vehicles: vehicle.NewService(pool)}
+	s.service = New(pool, publicURL, s.vehicles)
+	answer := func(text string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(text + VehicleID(r)))
+		})
+	}
 	mux := http.NewServeMux()
 	s.service.Routes(mux)
-	mux.Handle("/", s.service.Require(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTeapot)
-	})))
+	mux.Handle("/", s.service.Require(answer("owner"), answer("viewer ")))
 	s.handler = mux
 	return s
 }
 
-func (s *site) do(method, path, body string, cookies ...*http.Cookie) *http.Response {
+func (s *site) do(method, path, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	s.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	for _, c := range cookies {
@@ -53,95 +49,264 @@ func (s *site) do(method, path, body string, cookies ...*http.Cookie) *http.Resp
 	}
 	w := httptest.NewRecorder()
 	s.handler.ServeHTTP(w, r)
-	return w.Result()
+	return w
 }
 
-func (s *site) setPassword(value string) {
+func (s *site) login(code string) *httptest.ResponseRecorder {
 	s.t.Helper()
-	if err := s.service.SetPassword(context.Background(), value); err != nil {
-		s.t.Fatal(err)
+	body, _ := json.Marshal(map[string]string{"code": code})
+	return s.do("POST", "/api/login", string(body))
+}
+
+// enter logs in and returns the session cookie.
+func (s *site) enter(code string) *http.Cookie {
+	s.t.Helper()
+	w := s.login(code)
+	if w.Code != 204 {
+		s.t.Fatalf("login = %d %s", w.Code, w.Body)
 	}
-}
-
-func (s *site) login(value string) *http.Response {
-	s.t.Helper()
-	return s.do("POST", "/api/login", `{"password":"`+value+`"}`)
-}
-
-func (s *site) wantStatus(r *http.Response, status int) {
-	s.t.Helper()
-	if r.StatusCode != status {
-		s.t.Fatalf("status = %d, want %d", r.StatusCode, status)
-	}
-}
-
-func (s *site) signedIn(c *http.Cookie) bool {
-	s.t.Helper()
-	return s.do("GET", "/private", "", c).StatusCode == http.StatusTeapot
-}
-
-func cookie(t *testing.T, r *http.Response) *http.Cookie {
-	t.Helper()
-	for _, c := range r.Cookies() {
+	for _, c := range w.Result().Cookies() {
 		if strings.HasSuffix(c.Name, "rodyunai_session") && c.Value != "" {
 			return c
 		}
 	}
-	t.Fatal("no session cookie was set")
+	s.t.Fatal("no session cookie was set")
 	return nil
 }
 
-func TestPasswordLoginAndLogout(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	s.wantStatus(s.do("GET", "/private", ""), 401)
-	s.wantStatus(s.login(password), 401) // no password has been set yet
-	s.setPassword(password)
-	s.wantStatus(s.login("wrong-password"), 401)
+func (s *site) refused(code string) {
+	s.t.Helper()
+	if w := s.login(code); w.Code != 401 || !strings.Contains(w.Body.String(), "wrong_code") || len(w.Result().Cookies()) != 0 {
+		s.t.Errorf("login = %d %s, want 401 wrong_code without a cookie", w.Code, w.Body)
+	}
+}
 
-	r := s.login(password)
-	s.wantStatus(r, 204)
-	c := cookie(t, r)
+// sees returns who the server thinks this is, or "" for nobody.
+func (s *site) sees(c *http.Cookie) string {
+	s.t.Helper()
+	w := s.do("GET", "/private", "", c)
+	if w.Code == 401 {
+		return ""
+	}
+	return w.Body.String()
+}
+
+func (s *site) ownerCode() string {
+	s.t.Helper()
+	code, err := s.service.NewOwnerCode(context.Background())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return code
+}
+
+func (s *site) vehicle(name string) (id, code string) {
+	s.t.Helper()
+	ctx := context.Background()
+	v, err := s.vehicles.Create(ctx, vehicle.Input{Name: name, Type: "car", Color: "#112233"})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if code, err = s.service.newVehicleCode(ctx, v.ID); err != nil {
+		s.t.Fatal(err)
+	}
+	return v.ID, code
+}
+
+func TestOwnerAndViewerCodes(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	if w := s.do("GET", "/private", ""); w.Code != 401 {
+		t.Errorf("without a session = %d, want 401", w.Code)
+	}
+	owner := s.ownerCode()
+	id, viewer := s.vehicle("a")
+	for _, code := range []string{owner, viewer} {
+		if !regexp.MustCompile(`^([0-9A-HJKMNP-TV-Z]{4}-){3}[0-9A-HJKMNP-TV-Z]{4}$`).MatchString(code) {
+			t.Error("a code has the wrong form")
+		}
+	}
+	c := s.enter(owner)
 	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure || c.MaxAge != 30*24*60*60 || c.Path != "/" {
 		t.Errorf("cookie attributes = %+v", c)
 	}
-	if !s.signedIn(c) {
-		t.Fatal("the session does not work")
+	if got := s.sees(c); got != "owner" {
+		t.Errorf("the owner is %q", got)
 	}
-	var stored int
-	hash := sha256.Sum256([]byte(c.Value))
-	if err := s.service.pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM sessions WHERE token_hash = $1`, hash[:]).Scan(&stored); err != nil || stored != 1 {
-		t.Errorf("stored hashes = %d, err = %v", stored, err)
+	if got := s.sees(s.enter(viewer)); got != "viewer "+id {
+		t.Errorf("the viewer is %q", got)
 	}
-	if s.signedIn(&http.Cookie{Name: c.Name, Value: c.Value + "x"}) {
-		t.Error("a changed token was accepted")
+	if got := s.sees(&http.Cookie{Name: c.Name, Value: c.Value + "x"}); got != "" {
+		t.Errorf("a changed token is %q", got)
 	}
 
-	s.wantStatus(s.do("POST", "/api/logout", "", c), 204)
-	if s.signedIn(c) {
-		t.Error("the session works after logout")
+	if w := s.do("POST", "/api/logout", "", c); w.Code != 204 || s.sees(c) != "" {
+		t.Errorf("logout = %d, then the session is %q", w.Code, s.sees(c))
 	}
-	s.wantStatus(s.do("POST", "/api/logout", ""), 204)
+	if w := s.do("POST", "/api/logout", ""); w.Code != 204 {
+		t.Errorf("logout without a session = %d", w.Code)
+	}
+}
+
+func TestTypedCodes(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	s.refused("0000-0000-0000-0000") // before any code exists
+	// A known code, so that every letter people confuse is in it.
+	hash := sha256.Sum256([]byte("0123456789ABCD01"))
+	if _, err := s.service.pool.Exec(context.Background(),
+		`INSERT INTO access_codes (code_hash) VALUES ($1)`, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	for _, typed := range []string{
+		"0123-4567-89AB-CD01", "0123456789abcd01", " 0123 4567 89ab cd01\n", "O123-4567-89AB-CDOI", "o1234567-89ABcdol",
+	} {
+		s.enter(typed)
+	}
+	for _, typed := range []string{
+		"", "-", "0123-4567-89AB-CD02", "0123-4567-89AB-CD0", "0123-4567-89AB-CD011", "0123-4567-89AB-CDU1", "รหัส",
+	} {
+		s.refused(typed)
+	}
+	if w := s.do("POST", "/api/login", `{"password":"x"}`); w.Code != 400 {
+		t.Errorf("an unknown field = %d, want 400", w.Code)
+	}
+}
+
+func TestCodesAreStoredHashed(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	code := s.ownerCode()
+	c := s.enter(code)
+	var codes, sessions int
+	codeHash := sha256.Sum256([]byte(strings.ReplaceAll(code, "-", "")))
+	tokenHash := sha256.Sum256([]byte(c.Value))
+	if err := s.service.pool.QueryRow(context.Background(), `SELECT
+		(SELECT count(*) FROM access_codes WHERE code_hash = $1),
+		(SELECT count(*) FROM sessions WHERE token_hash = $2)`, codeHash[:], tokenHash[:]).Scan(&codes, &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if codes != 1 || sessions != 1 {
+		t.Errorf("hashed codes = %d, hashed sessions = %d, want 1 and 1", codes, sessions)
+	}
+}
+
+func TestReplacingACodeEndsOnlyItsSessions(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	ctx := context.Background()
+	oldOwner := s.ownerCode()
+	a, oldA := s.vehicle("a")
+	b, codeB := s.vehicle("b")
+	owner, viewA, viewA2, viewB := s.enter(oldOwner), s.enter(oldA), s.enter(oldA), s.enter(codeB)
+
+	newA, err := s.service.newVehicleCode(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.sees(viewA) != "" || s.sees(viewA2) != "" {
+		t.Error("a session of the replaced code still works")
+	}
+	if s.sees(viewB) != "viewer "+b || s.sees(owner) != "owner" {
+		t.Error("another session ended too")
+	}
+	s.refused(oldA)
+	viewA = s.enter(newA)
+
+	newOwner := s.ownerCode()
+	if s.sees(owner) != "" || s.sees(viewA) != "viewer "+a {
+		t.Error("a new owner code must end the owner's sessions only")
+	}
+	s.refused(oldOwner)
+	s.enter(newOwner)
+
+	if err := s.service.deleteVehicleCode(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	s.refused(newA)
+	if err := s.vehicles.Delete(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	s.refused(codeB)
+	if s.sees(viewA) != "" || s.sees(viewB) != "" {
+		t.Error("a session survived its code or its vehicle")
+	}
+}
+
+// Whatever the order, a session never outlives the code it was opened with.
+func TestReplacingACodeWhileSomeoneLogsIn(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	id, code := s.vehicle("a")
+	for range 15 {
+		var wg sync.WaitGroup
+		responses := make([]*httptest.ResponseRecorder, 4)
+		for i := range responses {
+			wg.Go(func() { responses[i] = s.login(code) })
+		}
+		next := make([]string, 2)
+		for i := range next {
+			wg.Go(func() {
+				var err error
+				if next[i], err = s.service.newVehicleCode(context.Background(), id); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		for _, w := range responses {
+			if w.Code != 204 && w.Code != 401 {
+				t.Errorf("login = %d %s", w.Code, w.Body)
+			}
+			for _, c := range w.Result().Cookies() {
+				if s.sees(c) != "" {
+					t.Fatal("a session outlived its code")
+				}
+			}
+		}
+		// Exactly one of the two new codes is the current one.
+		if s.login(next[0]).Code == 204 {
+			code = next[0]
+			s.refused(next[1])
+		} else {
+			code = next[1]
+			s.enter(code)
+		}
+	}
+}
+
+func TestReplacingACodeWhileItsVehicleIsDeleted(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	ctx := context.Background()
+	for range 40 {
+		id, _ := s.vehicle("a")
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				if _, err := s.service.newVehicleCode(ctx, id); err != nil && !errors.Is(err, apperr.NotFound) {
+					t.Errorf("new code: %v", err)
+				}
+			})
+		}
+		wg.Go(func() {
+			if err := s.vehicles.Delete(ctx, id); err != nil {
+				t.Errorf("delete: %v", err)
+			}
+		})
+		wg.Wait()
+	}
 }
 
 func TestSecureCookieOverHTTPS(t *testing.T) {
-	s := newSite(t, "https://home.test", Google{})
-	s.setPassword(password)
-	c := cookie(t, s.login(password))
-	if !c.Secure || c.Name != "__Host-rodyunai_session" {
+	s := newSite(t, "https://home.test")
+	if c := s.enter(s.ownerCode()); !c.Secure || c.Name != "__Host-rodyunai_session" {
 		t.Errorf("cookie = %s, Secure = %v", c.Name, c.Secure)
 	}
 }
 
 func TestExpiredSession(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	s.setPassword(password)
-	c := cookie(t, s.login(password))
+	s := newSite(t, "http://127.0.0.1:8081")
+	c := s.enter(s.ownerCode())
 	ctx := context.Background()
 	if _, err := s.service.pool.Exec(ctx, `UPDATE sessions SET expires_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	if s.signedIn(c) {
+	if s.sees(c) != "" {
 		t.Error("an expired session works")
 	}
 	if deleted, err := s.service.DeleteExpired(ctx); err != nil || deleted != 1 {
@@ -149,187 +314,16 @@ func TestExpiredSession(t *testing.T) {
 	}
 }
 
-func TestSetPassword(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	for _, bad := range []string{"", "short", strings.Repeat("ก", 11), strings.Repeat("a", 1025)} {
-		if err := s.service.SetPassword(context.Background(), bad); err == nil {
-			t.Errorf("a password of %d bytes was accepted", len(bad))
-		}
-	}
-	s.setPassword(password)
-	c := cookie(t, s.login(password))
-	s.setPassword("another-password")
-	if s.signedIn(c) {
-		t.Error("an old session survived the new password")
-	}
-	s.wantStatus(s.login(password), 401)
-	s.wantStatus(s.login("another-password"), 204)
-}
-
-func TestLoginThrottle(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	s.setPassword(password)
-	for range 5 {
-		s.wantStatus(s.login("wrong-password"), 401)
-	}
-	// Even the right password must wait, or guessing could go on.
-	r := s.login(password)
-	s.wantStatus(r, 429)
-	if r.Header.Get("Retry-After") != "60" {
-		t.Errorf("Retry-After = %q, want 60", r.Header.Get("Retry-After"))
-	}
-	for _, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
-		s.now = s.now.Add(wait - time.Second)
-		s.wantStatus(s.login(password), 429)
-		s.now = s.now.Add(time.Second)
-		s.wantStatus(s.login("wrong-password"), 401)
-	}
-	s.now = s.now.Add(15 * time.Minute)
-	s.wantStatus(s.login(password), 204)
-	s.wantStatus(s.login("wrong-password"), 401) // the count started again
-	s.wantStatus(s.login(password), 204)
-}
-
-func TestParallelGuessesDoNotGetMoreAttempts(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	s.setPassword(password)
-	var wg sync.WaitGroup
-	var checked, refused atomic.Int32
-	for range 12 {
-		wg.Go(func() {
-			switch s.login("wrong-password").StatusCode {
-			case 401:
-				checked.Add(1)
-			case 429:
-				refused.Add(1)
-			}
-		})
-	}
-	wg.Wait()
-	if checked.Load() != 5 || refused.Load() != 7 {
-		t.Errorf("checked = %d, refused = %d, want 5 and 7", checked.Load(), refused.Load())
-	}
-}
-
-func TestSession(t *testing.T) {
-	read := func(s *site, cookies ...*http.Cookie) map[string]any {
-		t.Helper()
-		r := s.do("GET", "/api/session", "", cookies...)
-		s.wantStatus(r, 200)
-		var got map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	if got := read(s); len(got) != 2 || got["authenticated"] != false || got["googleEnabled"] != false {
-		t.Errorf("signed out = %v", got)
-	}
-	s.setPassword(password)
-	if got := read(s, cookie(t, s.login(password))); got["authenticated"] != true {
-		t.Errorf("signed in = %v", got)
-	}
-	if got := read(newSite(t, "http://127.0.0.1:8081", Google{clientID, secret, owner})); got["googleEnabled"] != true {
-		t.Errorf("with Google = %v", got)
-	}
-}
-
-func TestGoogleOff(t *testing.T) {
-	s := newSite(t, "http://127.0.0.1:8081", Google{})
-	s.wantStatus(s.do("GET", "/api/auth/google", ""), 404)
-	s.wantStatus(s.do("GET", "/api/auth/google/callback?code=x&state=y", ""), 404)
-}
-
-func TestGoogleLogin(t *testing.T) {
-	type flow struct {
-		claims      map[string]any
-		tokenStatus int
-		query       url.Values
-		cookies     []*http.Cookie
-	}
-	for _, test := range []struct {
-		name   string
-		change func(*flow)
-		ok     bool
-	}{
-		{"owner", func(*flow) {}, true},
-		{"owner in another case", func(f *flow) { f.claims["email"] = "Owner.Test@Gmail.com" }, true},
-		{"another account", func(f *flow) { f.claims["email"] = "someone.test@gmail.com" }, false},
-		{"unverified email", func(f *flow) { f.claims["email_verified"] = false }, false},
-		{"missing email", func(f *flow) { delete(f.claims, "email") }, false},
-		{"another app", func(f *flow) { f.claims["aud"] = "other" }, false},
-		{"another issuer", func(f *flow) { f.claims["iss"] = "https://evil.test" }, false},
-		{"expired", func(f *flow) { f.claims["exp"] = time.Now().Add(-time.Hour).Unix() }, false},
-		{"wrong nonce", func(f *flow) { f.claims["nonce"] = "other" }, false},
-		{"missing nonce", func(f *flow) { delete(f.claims, "nonce") }, false},
-		{"wrong state", func(f *flow) { f.query.Set("state", "other") }, false},
-		{"missing state", func(f *flow) { f.query.Del("state") }, false},
-		{"missing cookie", func(f *flow) { f.cookies = nil }, false},
-		{"empty cookie", func(f *flow) { f.cookies[0].Value = ".."; f.query.Set("state", "") }, false},
-		{"refused by the user", func(f *flow) { f.query.Del("code"); f.query.Set("error", "access_denied") }, false},
-		{"code refused by Google", func(f *flow) { f.tokenStatus = 400 }, false},
+func TestSessionRole(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	_, viewer := s.vehicle("a")
+	for want, cookies := range map[string][]*http.Cookie{
+		`{"role":null}`:     nil,
+		`{"role":"owner"}`:  {s.enter(s.ownerCode())},
+		`{"role":"viewer"}`: {s.enter(viewer)},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			s := newSite(t, "http://127.0.0.1:8081", Google{clientID, secret, owner})
-			f := &flow{tokenStatus: 200, query: url.Values{"code": {"made-up-code"}}}
-
-			start := s.do("GET", "/api/auth/google", "")
-			s.wantStatus(start, 302)
-			target, err := start.Location()
-			if err != nil {
-				t.Fatal(err)
-			}
-			sent := target.Query()
-			if target.Host != "accounts.google.com" || sent.Get("scope") != "openid email" ||
-				sent.Get("redirect_uri") != "http://127.0.0.1:8081/api/auth/google/callback" ||
-				sent.Get("code_challenge_method") != "S256" || strings.Contains(target.String(), "owner.test") {
-				t.Fatalf("Google URL = %s", target)
-			}
-			f.cookies = start.Cookies()
-			f.query.Set("state", sent.Get("state"))
-			f.claims = map[string]any{
-				"iss": "https://accounts.google.com", "aud": clientID, "exp": time.Now().Add(time.Hour).Unix(),
-				"nonce": sent.Get("nonce"), "email": owner, "email_verified": true,
-			}
-			test.change(f)
-
-			google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				challenge := sha256.Sum256([]byte(r.FormValue("code_verifier")))
-				if r.Method != "POST" || r.FormValue("code") != "made-up-code" || r.FormValue("client_secret") != secret ||
-					r.FormValue("client_id") != clientID || r.FormValue("grant_type") != "authorization_code" ||
-					r.FormValue("redirect_uri") != sent.Get("redirect_uri") ||
-					base64.RawURLEncoding.EncodeToString(challenge[:]) != sent.Get("code_challenge") {
-					t.Errorf("token request = %v", r.Form)
-				}
-				payload, _ := json.Marshal(f.claims)
-				w.WriteHeader(f.tokenStatus)
-				_ = json.NewEncoder(w).Encode(map[string]string{
-					"id_token": "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".sig",
-				})
-			}))
-			defer google.Close()
-			s.service.tokenURL = google.URL
-
-			r := s.do("GET", "/api/auth/google/callback?"+f.query.Encode(), "", f.cookies...)
-			s.wantStatus(r, 302)
-			if test.ok {
-				if got := r.Header.Get("Location"); got != "http://web.test/" {
-					t.Errorf("Location = %q", got)
-				}
-				if !s.signedIn(cookie(t, r)) {
-					t.Error("the session does not work")
-				}
-				return
-			}
-			if got := r.Header.Get("Location"); got != "http://web.test/?login=failed" {
-				t.Errorf("Location = %q", got)
-			}
-			for _, c := range r.Cookies() {
-				if c.Value != "" {
-					t.Errorf("cookie %s was set", c.Name)
-				}
-			}
-		})
+		if w := s.do("GET", "/api/session", "", cookies...); w.Code != 200 || w.Body.String() != want {
+			t.Errorf("session = %d %s, want %s", w.Code, w.Body, want)
+		}
 	}
 }

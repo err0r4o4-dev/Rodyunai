@@ -66,7 +66,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Never use "Live", "สด", "real-time", or "ตำแหน่งปัจจุบัน" in the UI.
 - Show the full time in `Asia/Bangkok` next to the relative time in detail views.
 - Data is old when `now - seenAt > 24 hours`.
-- Before login, show the login page on every page except Settings. After login, open the page that was asked for.
+- Without a valid code, show the code page on every page except Settings. After that, open the page that was asked for.
 - Before a server is set, show "ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์" and a "ไปที่ตั้งค่า" button on every page except Settings.
 - When a refresh fails, keep the existing data on screen and show the error with it.
 - Map and History read the API again every minute while the tab is visible, and on return to the tab after a longer absence. This shows no loading state and does not move the map.
@@ -107,26 +107,30 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 
 ## 3. My Vehicles ("รถของฉัน")
 
-- Each card shows the type icon, color, name, time, and edit and delete buttons with accessible names.
+- Each card shows the type icon, color, name, time, and share, edit, and delete buttons with accessible names.
+- Someone who entered the code of a vehicle sees only that vehicle, without the add, share, edit, and delete buttons.
 - The add and edit form has name (required), type ("มอเตอร์ไซค์", "รถยนต์", "จักรยาน", "อื่นๆ"), and color.
 - Adding a vehicle on the website does not link a tag. Show "ยังไม่พบตำแหน่ง" until data arrives.
 - Before deleting, ask "ลบ {ชื่อรถ}?" and explain: "รถคันนี้จะหายไปจากแผนที่และรายการรถ ประวัติตำแหน่งทั้งหมดของรถคันนี้จะถูกลบด้วยและกู้คืนไม่ได้".
+- "แชร์" opens a dialog that makes, copies, replaces, or cancels the code of the vehicle. Show a new code once, with "รหัสนี้แสดงครั้งเดียว ถ้าลืมต้องสร้างใหม่".
+- Always show in that dialog: "ใครมีรหัสจะเห็นตำแหน่งและประวัติของรถคันนี้ แต่แก้ไขหรือลบไม่ได้". When a code exists, add: "ถ้าสร้างใหม่หรือยกเลิก ทุกคนที่ใช้รหัสเดิมจะดูรถคันนี้ไม่ได้ทันที".
 
 | State | Display |
 | --- | --- |
 | Loading | Card skeletons. Disable save and delete buttons while submitting |
 | Empty | "ยังไม่มีรถ" + "เพิ่มรถ" button |
 | Error | Shared error text. Keep form input when saving fails |
-| Success | Toast: "บันทึกแล้ว" or "ลบแล้ว" |
+| Success | Toast: "บันทึกแล้ว", "ลบแล้ว", or "ยกเลิกรหัสแล้ว". After copying a code, the button shows "คัดลอกแล้ว" |
+| Sharing failed | "สร้างรหัสไม่สำเร็จ ลองอีกครั้ง", "ยกเลิกรหัสไม่สำเร็จ ลองอีกครั้ง", or "คัดลอกไม่สำเร็จ เลือกรหัสแล้วคัดลอกเอง" in the dialog. When making or canceling fails, stop showing the code, because it may no longer work |
 | Older than 24 hours | Icon and warning on the card |
 
 ## 4. Settings ("ตั้งค่า")
 
 - Theme: "มืด" or "สว่าง". Apply the change immediately.
 - Server connection: a URL field and a "เชื่อมต่อ" button that checks `/api/health` before saving. After saving, load everything again from the new server.
-- "ออกจากระบบ" in the "บัญชี" card signs out this device only. Show the card only after login.
+- "ออกจากระบบ" in the "บัญชี" card signs out this device only. Show the card only after a code was accepted.
 - This URL is the RodYuNai backend, not Macless-Haystack.
-- Refuse plain HTTP except for this computer, because the password would travel unencrypted.
+- Refuse plain HTTP except for this computer, because the code would travel unencrypted.
 - The URL in the prototype is an example, not a real server.
 
 | State | Display |
@@ -137,20 +141,20 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Success | "เชื่อมต่อแล้ว" |
 | Older than 24 hours | Name the vehicles with old data and link to the map |
 
-## 5. Login ("เข้าสู่ระบบ")
+## 5. Enter a Code ("ใส่รหัส")
 
-- One card with a "รหัสผ่าน" field and a "เข้าสู่ระบบ" button. Show "เข้าสู่ระบบด้วย Google" only when the server has it turned on.
+- One card with a "รหัส" field and a "เข้าดู" button. The owner's code and the code of a vehicle use the same field.
+- Hide the code while typing, with a "แสดงรหัส" / "ซ่อนรหัส" button in the field.
+- Below the field: "ใช้รหัสเจ้าของ หรือรหัสของรถที่ได้รับมา".
 - The menu stays visible, because Settings holds the server URL.
 
 | State | Display |
 | --- | --- |
-| Loading | "กำลังเข้าสู่ระบบ..." on the button |
-| Empty password | "กรุณาใส่รหัสผ่าน" |
-| Wrong password | "รหัสผ่านไม่ถูกต้อง" |
-| Too many attempts | "ลองผิดหลายครั้งเกินไป รอสักครู่แล้วลองอีกครั้ง" |
-| Google failed | "เข้าสู่ระบบด้วย Google ไม่สำเร็จ" |
-| Cookie refused | "เบราว์เซอร์ไม่บันทึกการเข้าสู่ระบบ ตรวจว่าเว็บและเซิร์ฟเวอร์ใช้ที่อยู่เดียวกัน" |
-| Other error | "เข้าสู่ระบบไม่สำเร็จ ลองอีกครั้ง" |
+| Loading | "กำลังตรวจรหัส..." on the button |
+| Empty | "กรุณาใส่รหัส" |
+| Wrong or canceled code | "รหัสไม่ถูกต้องหรือถูกยกเลิกแล้ว" |
+| Cookie refused | "เบราว์เซอร์ไม่บันทึกการเข้าใช้ ตรวจว่าเว็บและเซิร์ฟเวอร์ใช้ที่อยู่เดียวกัน" |
+| Other error | "เข้าใช้ไม่สำเร็จ ลองอีกครั้ง" |
 | Sign-out failed | Toast: "ออกจากระบบไม่สำเร็จ ลองอีกครั้ง". Stay signed in |
 
 ## Motion and Accessibility

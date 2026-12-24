@@ -111,7 +111,7 @@ function parseServerUrl(text: string): string | null {
   const url = new URL(text.trim())
   // A URL with a password must not end up in browser storage.
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null
-  // The password would travel unencrypted, except on this machine.
+  // The code would travel unencrypted, except on this machine.
   if (url.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null
   return url.href.replace(/\/$/, '')
 }

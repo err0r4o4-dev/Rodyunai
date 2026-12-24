@@ -19,22 +19,58 @@ import (
 // has never succeeded.
 func newHandler(pool *pgxpool.Pool, logins *auth.Service, allowedOrigins []string, lastFetch func() time.Time) http.Handler {
 	vehicles := vehicle.NewService(pool)
-	private := http.NewServeMux()
-	vehicles.Routes(private)
-	location.NewService(pool, vehicles).Routes(private)
-	private.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+	locations := http.NewServeMux()
+	location.NewService(pool, vehicles).Routes(locations)
+
+	owner := http.NewServeMux()
+	vehicles.Routes(owner)
+	logins.OwnerRoutes(owner)
+	owner.Handle("GET /api/vehicles/{id}/latest", locations)
+	owner.Handle("GET /api/vehicles/{id}/history", locations)
+	owner.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 
-	// Only what is registered here works without login.
+	// Only what is registered here works with the code of a vehicle.
+	viewer := http.NewServeMux()
+	viewer.Handle("GET /api/vehicles", listShared(vehicles))
+	viewer.Handle("GET /api/vehicles/{id}/latest", sharedOnly(locations))
+	viewer.Handle("GET /api/vehicles/{id}/history", sharedOnly(locations))
+	viewer.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteError(w, http.StatusForbidden, "forbidden", "only the owner may do this")
+	})
+
+	// Only what is registered here works without a code.
 	public := http.NewServeMux()
 	logins.Routes(public)
 	public.Handle("GET /api/health", health(pool, logins, lastFetch))
-	public.Handle("/", logins.Require(private))
+	public.Handle("/", logins.Require(owner, viewer))
 	return crossOrigin(allowedOrigins, public)
 }
 
-// health tells visitors who have not signed in only that the API works.
+// listShared answers like GET /api/vehicles, with the viewer's vehicle only.
+func listShared(vehicles *vehicle.Service) http.Handler {
+	return httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
+		v, err := vehicles.Get(r.Context(), auth.VehicleID(r))
+		if err != nil {
+			return err
+		}
+		return httpx.WriteJSON(w, http.StatusOK, []vehicle.Vehicle{v})
+	})
+}
+
+// sharedOnly answers for every other vehicle as if it did not exist.
+func sharedOnly(next http.Handler) http.Handler {
+	return httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
+		if id := auth.VehicleID(r); id == "" || r.PathValue("id") != id {
+			return vehicle.ErrNotFound
+		}
+		next.ServeHTTP(w, r)
+		return nil
+	})
+}
+
+// health tells everyone but the owner only that the API works.
 func health(pool *pgxpool.Pool, logins *auth.Service, lastFetch func() time.Time) http.HandlerFunc {
 	type public struct {
 		Status string `json:"status"`
@@ -51,7 +87,7 @@ func health(pool *pgxpool.Pool, logins *auth.Service, lastFetch func() time.Time
 			httpx.WriteError(w, http.StatusServiceUnavailable, "unavailable", "the service is not ready")
 			return
 		}
-		if signedIn, err := logins.SignedIn(r); err != nil || !signedIn {
+		if !logins.IsOwner(r) {
 			_ = httpx.WriteJSON(w, http.StatusOK, public{"ok"})
 			return
 		}

@@ -25,13 +25,8 @@ services:
       DATABASE_URL: postgres://rodyunai@postgres:5432/rodyunai?sslmode=disable
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       ALLOWED_ORIGINS: http://127.0.0.1:5176,http://localhost:5176
-      # Both must use 127.0.0.1, or browsers do not send the session cookie.
+      # The website must use 127.0.0.1 too, or browsers do not send the session cookie.
       PUBLIC_URL: http://127.0.0.1:8081
-      WEB_URL: http://127.0.0.1:5176
-      # Google login is off unless all three are set.
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GOOGLE_ALLOWED_EMAIL: ${GOOGLE_ALLOWED_EMAIL:-}
       # The collector sends nothing until a tag is linked. Set it to off to stop it.
       HAYSTACK_URL: ${HAYSTACK_URL:-http://rodyunai-haystack:6176}
       TAG_KEYS: ${TAG_KEYS:-}

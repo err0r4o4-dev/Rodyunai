@@ -1,13 +1,14 @@
 import type { Location, Vehicle } from '../types'
-import type { ApiClient } from './client'
+import type { ApiClient, Role } from './client'
 import { StatusError } from './http'
 
 /**
  * Open the app with ?mock=<scenario> to see a state:
  * empty, error, refresh-error (only the first load works), save-error, slow,
- * signed-out (any password works except "wrong" and "blocked")
+ * viewer (one shared vehicle), signed-out ("wrong" is refused, "viewer" opens one vehicle,
+ * and anything else is the owner's code)
  */
-export type MockScenario = 'normal' | 'empty' | 'error' | 'refresh-error' | 'save-error' | 'slow' | 'signed-out'
+export type MockScenario = 'normal' | 'empty' | 'error' | 'refresh-error' | 'save-error' | 'slow' | 'signed-out' | 'viewer'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -47,7 +48,8 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
   let locations = buildLocations(Date.now())
   let nextId = 1
   let listCalls = 0
-  let authenticated = scenario !== 'signed-out'
+  let role: Role | null = scenario === 'signed-out' ? null : scenario === 'viewer' ? 'viewer' : 'owner'
+  const codes = new Map<string, string>()
 
   const respond = async <T>(run: () => T, fails = scenario === 'error'): Promise<T> => {
     await new Promise((resolve) => setTimeout(resolve, scenario === 'slow' ? 5000 : delayMs))
@@ -61,7 +63,7 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
       listCalls += 1
       // StrictMode mounts twice in development, so allow the first two calls.
       const fails = scenario === 'error' || (scenario === 'refresh-error' && listCalls > 2)
-      return respond(() => [...vehicles], fails)
+      return respond(() => (role === 'viewer' ? vehicles.slice(0, 1) : [...vehicles]), fails)
     },
     createVehicle: (input) =>
       respond(() => {
@@ -96,18 +98,26 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
     // Hosts ending in .invalid never exist, so they stand in for an unreachable server.
     checkHealth: (url) =>
       respond(() => undefined, scenario === 'error' || new URL(url).hostname.endsWith('.invalid')),
-    getSession: () => Promise.resolve({ authenticated, googleEnabled: true }),
-    login: (password) =>
+    getRole: () => Promise.resolve(role),
+    login: (code) =>
       respond(() => {
-        if (password === 'wrong') throw new StatusError(401)
-        if (password === 'blocked') throw new StatusError(429)
-        authenticated = true
+        if (code === 'wrong') throw new StatusError(401)
+        role = code === 'viewer' ? 'viewer' : 'owner'
       }, false),
     logout: () =>
       respond(() => {
-        authenticated = false
+        role = null
       }, saveFails),
-    googleLoginUrl: () => '?mock=signed-out&login=failed',
+    getAccessCode: (id) => respond(() => codes.get(id) ?? null),
+    createAccessCode: (id) =>
+      respond(() => {
+        codes.set(id, new Date().toISOString())
+        return 'MADE-UPC0-DEF0-RT35'
+      }, saveFails),
+    deleteAccessCode: (id) =>
+      respond(() => {
+        codes.delete(id)
+      }, saveFails),
     onUnauthorized: () => () => {},
   }
 }

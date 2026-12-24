@@ -1,19 +1,16 @@
-// Package auth lets the single owner sign in and keeps everyone else out.
+// Package auth lets people in with a code. The owner's code opens everything, and the
+// code of a vehicle shows that vehicle only.
 package auth
 
 import (
 	"context"
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
+	"encoding/base32"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,144 +19,153 @@ import (
 )
 
 const (
-	iterations       = 600_000 // for PBKDF2-HMAC-SHA256
-	hashBytes        = 32
-	minPasswordRunes = 12
-	maxPasswordBytes = 1024
-
 	sessionLifetime = 30 * 24 * time.Hour
 
-	freeAttempts = 5
-	firstWait    = time.Minute
-	longestWait  = 15 * time.Minute
+	// 80 random bits cannot be guessed over the network, so wrong codes need no pause.
+	// A pause would let anyone lock the owner out.
+	codeBytes  = 10
+	codeLength = 16
+	// Crockford's alphabet leaves out I, L, O, and U.
+	alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 )
 
-var errWrongPassword = errors.New("wrong password")
+var (
+	errWrongCode = errors.New("wrong code")
+	encoding     = base32.NewEncoding(alphabet).WithPadding(base32.NoPadding)
+	// People type dashes or spaces, and mix up letters and digits that look alike.
+	typed = strings.NewReplacer("-", "", " ", "", "\t", "", "\r", "", "\n", "", "O", "0", "I", "1", "L", "1")
+)
 
-type blockedError struct{ wait time.Duration }
-
-func (blockedError) Error() string { return "too many attempts" }
+// Vehicles is what this package needs from the vehicle module.
+type Vehicles interface {
+	RequireExists(ctx context.Context, id string) error
+}
 
 type Service struct {
 	pool      *pgxpool.Pool
 	publicURL string // where browsers reach this API
-	webURL    string // where Google sign-in returns to
-	google    Google
-	tokenURL  string
-	now       func() time.Time
-
-	// Holding the slot allows one password check at a time and guards the fields below it.
-	// The count covers everyone, because behind Docker the client address means nothing.
-	slot         chan struct{}
-	failures     int
-	blockedUntil time.Time
+	vehicles  Vehicles
 }
 
-// New needs URLs without a trailing slash. An empty Google turns that way of signing in off.
-func New(pool *pgxpool.Pool, publicURL, webURL string, google Google) *Service {
-	return &Service{
-		pool: pool, publicURL: publicURL, webURL: webURL, google: google,
-		tokenURL: googleTokenURL, now: time.Now, slot: make(chan struct{}, 1),
-	}
+func New(pool *pgxpool.Pool, publicURL string, vehicles Vehicles) *Service {
+	return &Service{pool, publicURL, vehicles}
 }
 
-// SetPassword replaces the owner's password and signs out every device.
-func (s *Service) SetPassword(ctx context.Context, password string) error {
-	if utf8.RuneCountInString(password) < minPasswordRunes || len(password) > maxPasswordBytes {
-		return apperr.New(apperr.Invalid, "the password must have at least 12 characters and at most 1024 bytes")
+// access is what a session may do.
+type access struct{ vehicleID string } // empty for the owner
+
+func (a access) owner() bool { return a.vehicleID == "" }
+
+// NewOwnerCode replaces the owner's code and ends the sessions opened with the old one.
+// The code cannot be read again later.
+func (s *Service) NewOwnerCode(ctx context.Context) (string, error) { return s.replaceCode(ctx, nil) }
+
+func (s *Service) newVehicleCode(ctx context.Context, vehicleID string) (string, error) {
+	if err := s.vehicles.RequireExists(ctx, vehicleID); err != nil {
+		return "", err
 	}
-	salt := randomBytes(16)
-	hash, err := pbkdf2.Key(sha256.New, password, salt, iterations, hashBytes)
-	if err != nil {
-		return err
-	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO owner_password (salt, hash, iterations) VALUES ($1, $2, $3)
-			ON CONFLICT (id) DO UPDATE SET salt = excluded.salt, hash = excluded.hash,
-				iterations = excluded.iterations, updated_at = now()`, salt, hash, iterations)
-		if err != nil {
+	return s.replaceCode(ctx, &vehicleID)
+}
+
+func (s *Service) replaceCode(ctx context.Context, vehicleID *string) (string, error) {
+	random := make([]byte, codeBytes)
+	_, _ = rand.Read(random) // never fails; it stops the program instead
+	code := encoding.EncodeToString(random)
+
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if vehicleID != nil {
+			// Deleting a vehicle locks it before its code. The same order here avoids a deadlock.
+			var id string
+			err := tx.QueryRow(ctx, `SELECT id FROM vehicles WHERE id = $1 FOR KEY SHARE`, vehicleID).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) { // deleted meanwhile
+				return apperr.New(apperr.NotFound, "vehicle not found")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		// Two replacements at once must run one after the other.
+		if _, err := tx.Exec(ctx, `LOCK TABLE access_codes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM sessions`)
+		// Deleting the row, not updating it, removes its sessions as well.
+		if _, err := tx.Exec(ctx, `DELETE FROM access_codes WHERE vehicle_id IS NOT DISTINCT FROM $1`, vehicleID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO access_codes (vehicle_id, code_hash) VALUES ($1, $2)`, vehicleID, hash(code))
 		return err
 	})
+	if err != nil {
+		return "", err
+	}
+	return code[:4] + "-" + code[4:8] + "-" + code[8:12] + "-" + code[12:], nil
+}
+
+// vehicleCodeCreatedAt returns nil when the vehicle has no code.
+func (s *Service) vehicleCodeCreatedAt(ctx context.Context, vehicleID string) (*time.Time, error) {
+	if err := s.vehicles.RequireExists(ctx, vehicleID); err != nil {
+		return nil, err
+	}
+	var at time.Time
+	err := s.pool.QueryRow(ctx, `SELECT created_at FROM access_codes WHERE vehicle_id = $1`, vehicleID).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	at = at.UTC()
+	return &at, err
+}
+
+func (s *Service) deleteVehicleCode(ctx context.Context, vehicleID string) error {
+	if err := s.vehicles.RequireExists(ctx, vehicleID); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `DELETE FROM access_codes WHERE vehicle_id = $1`, vehicleID)
+	return err
 }
 
 // login returns the token of a new session.
-func (s *Service) login(ctx context.Context, password string) (string, error) {
-	select {
-	case s.slot <- struct{}{}:
-		defer func() { <-s.slot }()
-	case <-ctx.Done():
-		return "", ctx.Err()
+func (s *Service) login(ctx context.Context, text string) (string, error) {
+	code := typed.Replace(strings.ToUpper(text))
+	if len(code) != codeLength {
+		return "", errWrongCode
 	}
-	if wait := s.blockedUntil.Sub(s.now()); wait > 0 {
-		return "", blockedError{wait}
-	}
+	random := make([]byte, 32)
+	_, _ = rand.Read(random)
+	token := base64.RawURLEncoding.EncodeToString(random)
 
-	var salt, hash []byte
-	var rounds int
-	err := s.pool.QueryRow(ctx, `SELECT salt, hash, iterations FROM owner_password`).Scan(&salt, &hash, &rounds)
-	if errors.Is(err, pgx.ErrNoRows) {
-		slog.Warn("a login was refused because no password is set; see set-password in README.md")
-		return "", s.countFailure()
-	}
-	if err != nil {
-		return "", err
-	}
-	got, err := pbkdf2.Key(sha256.New, password, salt, rounds, len(hash))
-	if err != nil {
-		return "", err
-	}
-	if subtle.ConstantTimeCompare(got, hash) != 1 {
-		return "", s.countFailure()
-	}
-
-	// The lock makes sure a password that is being replaced cannot open a session
-	// after SetPassword has removed them all.
-	token, tokenHash := newToken()
-	tag, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at)
-		SELECT $1, now() + $2 FROM owner_password WHERE hash = $3 FOR SHARE`, tokenHash, sessionLifetime, hash)
+	// The lock waits for a replacement of this code, so its sessions cannot outlive it.
+	tag, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at, code_id)
+		SELECT $1, now() + $2::interval, id FROM access_codes WHERE code_hash = $3 FOR KEY SHARE`,
+		hash(token), sessionLifetime, hash(code))
 	if err != nil {
 		return "", err
 	}
 	if tag.RowsAffected() == 0 {
-		return "", errWrongPassword
+		return "", errWrongCode
 	}
-	s.failures = 0
 	return token, nil
 }
 
-// countFailure needs the slot.
-func (s *Service) countFailure() error {
-	s.failures++
-	if extra := s.failures - freeAttempts; extra >= 0 {
-		wait := min(firstWait<<min(extra, 10), longestWait)
-		s.blockedUntil = s.now().Add(wait)
-		slog.Warn("password login is paused after wrong passwords", "failures", s.failures, "wait", wait.String())
-	}
-	return errWrongPassword
-}
-
-func (s *Service) startSession(ctx context.Context) (string, error) {
-	token, hash := newToken()
-	_, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at) VALUES ($1, now() + $2)`,
-		hash, sessionLifetime)
-	return token, err
-}
-
-func (s *Service) validSession(ctx context.Context, token string) (bool, error) {
+// session returns nil when the token opens nothing.
+func (s *Service) session(ctx context.Context, token string) (*access, error) {
 	if token == "" {
-		return false, nil
+		return nil, nil
 	}
-	var valid bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions WHERE token_hash = $1 AND expires_at > now())`,
-		hashToken(token)).Scan(&valid)
-	return valid, err
+	var a access
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(c.vehicle_id::text, '') FROM sessions s
+		JOIN access_codes c ON c.id = s.code_id WHERE s.token_hash = $1 AND s.expires_at > now()`,
+		hash(token)).Scan(&a.vehicleID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 func (s *Service) endSession(ctx context.Context, token string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, hashToken(token))
+	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, hash(token))
 	return err
 }
 
@@ -169,28 +175,7 @@ func (s *Service) DeleteExpired(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), err
 }
 
-func newToken() (token string, hash []byte) {
-	token = randomText()
-	return token, hashToken(token)
+func hash(random string) []byte {
+	sum := sha256.Sum256([]byte(random))
+	return sum[:]
 }
-
-// hashToken needs no salt or slow hash, because tokens are random.
-func hashToken(token string) []byte {
-	hash := sha256.Sum256([]byte(token))
-	return hash[:]
-}
-
-func randomText() string { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }
-
-func randomBytes(n int) []byte {
-	b := make([]byte, n)
-	_, _ = rand.Read(b) // never fails; it stops the program instead
-	return b
-}
-
-// String keeps the secret and the email out of logs.
-func (g Google) String() string { return fmt.Sprintf("Google(enabled=%t)", g.enabled()) }
-
-func (g Google) enabled() bool { return g.ClientID != "" }
-
-func (g Google) owns(email string) bool { return email != "" && strings.EqualFold(email, g.Email) }

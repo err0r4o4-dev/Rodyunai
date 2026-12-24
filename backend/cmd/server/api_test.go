@@ -39,17 +39,31 @@ func newAPI(t *testing.T) *api {
 	t.Helper()
 	pool := dbtest.New(t)
 	a := &api{t: t, pool: pool, locations: location.NewService(pool, vehicle.NewService(pool))}
-	logins := auth.New(pool, "http://127.0.0.1:8081", webOrigin, auth.Google{})
+	logins := auth.New(pool, "http://127.0.0.1:8081", vehicle.NewService(pool))
 	a.handler = newHandler(pool, logins, []string{webOrigin}, func() time.Time { return a.lastFetch })
-	if err := logins.SetPassword(context.Background(), "made-up-password"); err != nil {
+	code, err := logins.NewOwnerCode(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	w := a.do("POST", "/api/login", `{"password":"made-up-password"}`)
-	if w.Code != 204 {
-		t.Fatalf("login = %d %s", w.Code, w.Body)
-	}
-	a.session, _, _ = strings.Cut(w.Header().Get("Set-Cookie"), ";")
+	a.session = a.enter(code)
 	return a
+}
+
+// enter returns the cookie of a new session.
+func (a *api) enter(code string) string {
+	a.t.Helper()
+	w := a.do("POST", "/api/login", `{"code":"`+code+`"}`)
+	if w.Code != 204 {
+		a.t.Fatalf("login = %d %s", w.Code, w.Body)
+	}
+	cookie, _, _ := strings.Cut(w.Header().Get("Set-Cookie"), ";")
+	return cookie
+}
+
+// share returns a new code for a vehicle.
+func (a *api) share(vehicleID string) string {
+	a.t.Helper()
+	return want[struct{ Code string }](a.t, a.do("POST", "/api/vehicles/"+vehicleID+"/access-code", ""), 201).Code
 }
 
 func (a *api) do(method, path, body string, headers ...string) *httptest.ResponseRecorder {
@@ -305,7 +319,7 @@ func TestDatabaseDownHidesDetails(t *testing.T) {
 	a := newAPI(t)
 	a.pool.Close()
 	wantError(t, a.do("GET", "/api/health", ""), 503, "unavailable")
-	wantError(t, a.do("POST", "/api/login", `{"password":"made-up-password"}`), 500, "internal")
+	wantError(t, a.do("POST", "/api/login", `{"code":"0000-0000-0000-0000"}`), 500, "internal")
 	w := a.do("GET", "/api/vehicles", "")
 	wantError(t, w, 500, "internal")
 	if strings.Contains(w.Body.String(), "pool") {
@@ -339,7 +353,7 @@ func TestCrossOrigin(t *testing.T) {
 	if refused.Get("Access-Control-Allow-Origin") != "" || refused.Get("Access-Control-Allow-Credentials") != "" {
 		t.Errorf("another origin was allowed: %v", refused)
 	}
-	wantError(t, a.do("POST", "/api/login", `{"password":"made-up-password"}`, evil...), 403, "forbidden")
+	wantError(t, a.do("POST", "/api/login", `{"code":"0000-0000-0000-0000"}`, evil...), 403, "forbidden")
 	// Browsers send this without a preflight, so the server itself must refuse it.
 	wantError(t, a.do("POST", "/api/vehicles", body, evil...), 403, "forbidden")
 }
@@ -356,6 +370,10 @@ func TestEverythingNeedsLogin(t *testing.T) {
 		{"DELETE", "/api/vehicles/" + id},
 		{"GET", "/api/vehicles/" + id + "/latest"},
 		{"GET", "/api/vehicles/" + id + "/history?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"},
+		{"GET", "/api/vehicles/" + id + "/access-code"},
+		{"POST", "/api/vehicles/" + id + "/access-code"},
+		{"DELETE", "/api/vehicles/" + id + "/access-code"},
+		{"GET", "/api/auth/google"},
 		{"GET", "/api/nope"}, // an endpoint added later is closed as well
 		{"GET", "/"},
 		{"HEAD", "/api/vehicles"},
@@ -368,4 +386,129 @@ func TestEverythingNeedsLogin(t *testing.T) {
 	if got := want[map[string]any](t, a.do("GET", "/api/health", ""), 200); len(got) != 1 || got["status"] != "ok" {
 		t.Errorf("health without login = %v, want only the status", got)
 	}
+}
+
+func TestAccessCodes(t *testing.T) {
+	a := newAPI(t)
+	id := a.create("car").ID
+	path := "/api/vehicles/" + id + "/access-code"
+	created := func() any {
+		t.Helper()
+		got := want[map[string]any](t, a.do("GET", path, ""), 200)
+		if len(got) != 1 {
+			t.Errorf("access code = %v, want only createdAt", got)
+		}
+		return got["createdAt"]
+	}
+	if created() != nil {
+		t.Error("a new vehicle has a code")
+	}
+	first := a.share(id)
+	if created() == nil {
+		t.Error("createdAt is missing")
+	}
+	if second := a.share(id); second == first {
+		t.Error("the code did not change")
+	}
+	for range 2 { // deleting twice has the same result
+		if w := a.do("DELETE", path, ""); w.Code != 204 {
+			t.Errorf("delete = %d %s", w.Code, w.Body)
+		}
+	}
+	if created() != nil {
+		t.Error("the code is still there")
+	}
+	for _, unknown := range []string{unknownID, "not-a-uuid"} {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			wantError(t, a.do(method, "/api/vehicles/"+unknown+"/access-code", ""), 404, "not_found")
+		}
+	}
+}
+
+func TestCodesStayOutOfLogsAndCaches(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	a := newAPI(t)
+	id := a.create("car").ID
+	w := a.do("POST", "/api/vehicles/"+id+"/access-code", "")
+	code := want[map[string]string](t, w, 201)["code"]
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	session := a.enter(code)
+	a.pool.Close() // errors are logged
+	wantError(t, a.do("POST", "/api/login", `{"code":"`+code+`"}`), 500, "internal")
+	a.session = session
+	wantError(t, a.do("GET", "/api/vehicles", ""), 500, "internal")
+	if logs.Len() == 0 {
+		t.Error("nothing was logged, so this test proves nothing")
+	}
+	for _, secret := range []string{code, strings.ReplaceAll(code, "-", ""), session[strings.Index(session, "=")+1:]} {
+		if strings.Contains(logs.String(), secret) {
+			t.Error("a code or session is in the log")
+		}
+	}
+}
+
+func TestViewerSeesOneVehicleOnly(t *testing.T) {
+	a := newAPI(t)
+	mine, other := a.create("mine"), a.create("other")
+	const day = "/history?from=2026-01-10T00:00:00Z&to=2026-01-11T00:00:00Z"
+	for _, v := range []vehicle.Vehicle{mine, other} {
+		a.see(v.ID, "apple", "2026-01-10T08:00:00Z")
+	}
+	a.lastFetch = time.Now()
+	owner := a.session
+	a.session = a.enter(a.share(mine.ID))
+
+	list := want[[]vehicle.Vehicle](t, a.do("GET", "/api/vehicles", ""), 200)
+	if !slices.Equal(list, []vehicle.Vehicle{mine}) {
+		t.Errorf("list = %+v, want only the shared vehicle", list)
+	}
+	if got := want[location.Location](t, a.do("GET", "/api/vehicles/"+mine.ID+"/latest", ""), 200); got.VehicleID != mine.ID {
+		t.Errorf("latest = %+v", got)
+	}
+	if got := want[[]location.Location](t, a.do("GET", "/api/vehicles/"+mine.ID+day, ""), 200); len(got) != 1 {
+		t.Errorf("history = %+v", got)
+	}
+	// Another vehicle must look the same as one that does not exist.
+	for _, id := range []string{other.ID, unknownID, "not-a-uuid", strings.ToUpper(other.ID)} {
+		for _, rest := range []string{"/latest", day} {
+			w := a.do("GET", "/api/vehicles/"+id+rest, "")
+			if wantError(t, w, 404, "not_found"); w.Body.String() != a.do("GET", "/api/vehicles/"+unknownID+rest, "").Body.String() {
+				t.Errorf("the answer for %s differs: %s", rest, w.Body)
+			}
+		}
+	}
+	for _, id := range []string{mine.ID, other.ID} {
+		for _, route := range [][2]string{
+			{"POST", "/api/vehicles"},
+			{"PATCH", "/api/vehicles/" + id},
+			{"DELETE", "/api/vehicles/" + id},
+			{"GET", "/api/vehicles/" + id + "/access-code"},
+			{"POST", "/api/vehicles/" + id + "/access-code"},
+			{"DELETE", "/api/vehicles/" + id + "/access-code"},
+			{"GET", "/api/nope"}, // an endpoint added later is for the owner
+			{"GET", "/"},
+		} {
+			wantError(t, a.do(route[0], route[1], `{"name":"changed"}`), 403, "forbidden")
+		}
+	}
+	if got := want[map[string]any](t, a.do("GET", "/api/health", ""), 200); len(got) != 1 {
+		t.Errorf("health for a viewer = %v, want only the status", got)
+	}
+
+	viewer := a.session
+	a.session = owner
+	if got := want[[]vehicle.Vehicle](t, a.do("GET", "/api/vehicles", ""), 200); !slices.Equal(got, []vehicle.Vehicle{mine, other}) {
+		t.Errorf("the viewer changed something: %+v", got)
+	}
+	if w := a.do("DELETE", "/api/vehicles/"+mine.ID, ""); w.Code != 204 {
+		t.Fatalf("delete = %d", w.Code)
+	}
+	a.session = viewer
+	wantError(t, a.do("GET", "/api/vehicles", ""), 401, "unauthorized")
 }

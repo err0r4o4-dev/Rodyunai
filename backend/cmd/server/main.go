@@ -2,7 +2,7 @@
 //
 //	server              run the API
 //	server link-tag     attach a tag to a vehicle
-//	server set-password set the owner's password from standard input
+//	server new-owner-code  replace the owner's code and show it once
 //	server healthcheck  exit 0 when the API on this machine is healthy
 package main
 
@@ -11,13 +11,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -48,8 +46,8 @@ func run(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "link-tag":
 		return linkTag(ctx, args[1:])
-	case "set-password":
-		return setPassword(ctx, os.Stdin)
+	case "new-owner-code":
+		return newOwnerCode(ctx)
 	case "healthcheck":
 		return healthcheck(ctx)
 	default:
@@ -77,7 +75,7 @@ func serve(ctx context.Context) error {
 	}
 	vehicles := vehicle.NewService(pool)
 	locations := location.NewService(pool, vehicles)
-	logins := auth.New(pool, c.PublicURL, c.WebURL, auth.Google(c.Google))
+	logins := auth.New(pool, c.PublicURL, vehicles)
 	go deleteExpiredDaily(ctx, locations, logins)
 
 	reports := collector.New(c.HaystackURL, c.TagKeys, vehicles, locations)
@@ -148,22 +146,19 @@ func linkTag(ctx context.Context, args []string) error {
 	return nil
 }
 
-// setPassword reads standard input, because arguments show up in process lists.
-func setPassword(ctx context.Context, input io.Reader) error {
-	text, err := io.ReadAll(io.LimitReader(input, 4<<10))
-	if err != nil {
-		return err
-	}
+// newOwnerCode shows the code on standard output, which is not part of the server's log.
+func newOwnerCode(ctx context.Context) error {
 	c, pool, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	logins := auth.New(pool, c.PublicURL, c.WebURL, auth.Google(c.Google))
-	if err := logins.SetPassword(ctx, strings.TrimRight(string(text), "\r\n")); err != nil {
+	code, err := auth.New(pool, c.PublicURL, vehicle.NewService(pool)).NewOwnerCode(ctx)
+	if err != nil {
 		return err
 	}
-	fmt.Println("password set; every device is signed out")
+	fmt.Println("Owner code: " + code)
+	fmt.Println("It is shown only once. The previous owner code no longer works.")
 	return nil
 }
 

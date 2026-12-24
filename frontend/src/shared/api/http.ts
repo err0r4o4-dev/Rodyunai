@@ -1,4 +1,4 @@
-import type { ApiClient, Session } from './client'
+import type { ApiClient, Role } from './client'
 
 const TIMEOUT_MS = 15_000
 
@@ -69,17 +69,19 @@ export function createHttpClient(serverUrl: () => string | null): ApiClient {
       // Another website can also answer with 200.
       if (health?.status !== 'ok') throw new Error('Not a RodYuNai server')
     },
-    getSession: async () => {
-      const session = await request(serverUrl(), '/session')
-      if (typeof session?.authenticated !== 'boolean') throw new Error('Not a RodYuNai server')
-      return session as Session
+    getRole: async () => {
+      const role: unknown = (await request(serverUrl(), '/session'))?.role
+      if (role !== null && role !== 'owner' && role !== 'viewer') throw new Error('Not a RodYuNai server')
+      return role satisfies Role | null
     },
-    login: async (password) => {
-      await request(serverUrl(), '/login', { method: 'POST', body: { password } })
+    login: async (code) => {
+      await request(serverUrl(), '/login', { method: 'POST', body: { code } })
       logins += 1
     },
     logout: () => request(serverUrl(), '/logout', { method: 'POST' }),
-    googleLoginUrl: () => `${serverUrl()}/api/auth/google`,
+    getAccessCode: async (id) => (await send(`${vehicle(id)}/access-code`)).createdAt,
+    createAccessCode: async (id) => (await send(`${vehicle(id)}/access-code`, 'POST')).code,
+    deleteAccessCode: (id) => send(`${vehicle(id)}/access-code`, 'DELETE'),
     onUnauthorized: (listener) => {
       listeners.add(listener)
       return () => void listeners.delete(listener)

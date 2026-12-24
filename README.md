@@ -23,10 +23,10 @@ Google Find Hub support comes later and uses a second board.
 
 - **แผนที่ (Map)**: a pin for every vehicle, accuracy circle, source, and navigation button.
 - **ประวัติ (History)**: sightings from today, the last 7 days, or a custom range.
-- **รถของฉัน (My vehicles)**: add, edit, and delete vehicles.
+- **รถของฉัน (My vehicles)**: add, edit, delete, and share vehicles.
 - **ตั้งค่า (Settings)**: theme, server URL, and sign-out.
 
-Every page except Settings needs a login.
+Every page except Settings needs a code.
 
 ## Hardware and Requirements
 
@@ -68,7 +68,7 @@ npm --prefix frontend run dev
 
 Open <http://127.0.0.1:5176>. The first time, start the API as described below, then open Settings, enter `http://127.0.0.1:8081`, and press "เชื่อมต่อ". The browser remembers this URL. Use `127.0.0.1` for both, not `localhost`, or the browser does not keep the login.
 
-To see the website with made-up data, add `?mock=normal` to the URL. This works only with `npm run dev`, and changes are lost when the page reloads. Other states are `empty`, `error`, `refresh-error`, `save-error`, `slow`, or `signed-out`. For example, <http://127.0.0.1:5176/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error. A URL that connects in this mode is still saved, so set the real one again afterwards.
+To see the website with made-up data, add `?mock=normal` to the URL. This works only with `npm run dev`, and changes are lost when the page reloads. Other states are `empty`, `error`, `refresh-error`, `save-error`, `slow`, `viewer` (one shared vehicle), or `signed-out`. For example, <http://127.0.0.1:5176/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error. A URL that connects in this mode is still saved, so set the real one again afterwards.
 
 ### API and database
 
@@ -92,26 +92,34 @@ Invoke-RestMethod http://127.0.0.1:8081/api/health
 
 Only this computer can reach the API, and the database has no open port. `docker compose down` stops both and keeps the data.
 
-### Login
+### Access codes
 
-Set the password with at least 12 characters. It is asked without showing it. Until this is done, nobody can see any data.
+The website opens with a code instead of an account.
+
+| Code | Opens | Made with |
+| --- | --- | --- |
+| Owner's code | Every vehicle, and all changes | The command below |
+| Code of a vehicle | The location and history of that vehicle, read only | "แชร์" on the vehicle's card |
+
+An installation that still uses a password needs one upgrade, which removes the password and signs everyone out. Vehicles, tags, and locations stay. An older version cannot run on the database afterwards, so make a backup first. It contains real locations, so keep it private and outside the project.
 
 ```powershell
-Read-Host "New password" -MaskInput | docker compose exec -T api /server set-password
+docker compose exec postgres pg_dump -U rodyunai -Fc -f /tmp/before-codes.dump rodyunai
+docker compose cp postgres:/tmp/before-codes.dump "$HOME/rodyunai-before-codes.dump"
+docker compose up -d --build --wait
 ```
 
-Run it again to change a forgotten password. This also signs out every device. After 5 wrong passwords, password login pauses for 1 minute, then longer after each further mistake, up to 15 minutes. `docker compose restart api` ends a pause.
+Make the owner's code once. Until then, nobody can see any data.
+
+```powershell
+docker compose exec api /server new-owner-code
+```
+
+The code appears only this once, so keep it in a password manager. If it is lost, run the command again. This replaces the old code and signs out every device that used it. Codes of vehicles keep working.
+
+Anyone who has the code of a vehicle can see where it is and where it has been, including before the code was made. Making a new code, canceling it, or deleting the vehicle signs out everyone who used it.
 
 While everything runs on `127.0.0.1`, do not open <http://127.0.0.1:6176> (Macless-Haystack) or other local websites you do not trust in the browser you signed in with. Browsers send the login cookie to every port of the same address.
-
-Google login is optional and uses one Gmail account:
-
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, fill in the OAuth consent screen, and add your Gmail account as a test user.
-2. Create an OAuth client of type "Web application" with the redirect URI `http://127.0.0.1:8081/api/auth/google/callback`.
-3. Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_ALLOWED_EMAIL` in `.env`. Do not paste the values anywhere else.
-4. Run `docker compose up -d`. The login page now shows "เข้าสู่ระบบด้วย Google".
-
-To turn it off, empty the three values and run `docker compose up -d`. Changing the account does not end open sessions; setting the password again does.
 
 ### Tags
 

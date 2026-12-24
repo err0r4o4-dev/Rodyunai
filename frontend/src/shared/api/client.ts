@@ -1,6 +1,7 @@
 import type { Location, Vehicle, VehicleInput } from '../types'
 
-export type Session = { authenticated: boolean; googleEnabled: boolean }
+/** The owner may do everything. A viewer sees one vehicle. */
+export type Role = 'owner' | 'viewer'
 
 /** Every page loads data through this contract. It mirrors the API table in PLANS.md. */
 export interface ApiClient {
@@ -14,12 +15,16 @@ export interface ApiClient {
   getHistory(vehicleId: string, from: string, to: string): Promise<Location[]>
   /** Resolves when the server at this URL is healthy. */
   checkHealth(serverUrl: string): Promise<void>
-  getSession(): Promise<Session>
-  /** Rejects with status 401 for a wrong password and 429 after too many attempts. */
-  login(password: string): Promise<void>
+  /** null without a valid session. */
+  getRole(): Promise<Role | null>
+  /** Takes the owner's code or the code of a vehicle. Rejects with status 401 for a wrong one. */
+  login(code: string): Promise<void>
   logout(): Promise<void>
-  /** The browser must open this address itself, because Google shows its own page. */
-  googleLoginUrl(): string
+  /** When the code of this vehicle was made, or null when it has none. */
+  getAccessCode(vehicleId: string): Promise<string | null>
+  /** Replaces the code of this vehicle. The new one cannot be read again later. */
+  createAccessCode(vehicleId: string): Promise<string>
+  deleteAccessCode(vehicleId: string): Promise<void>
   /** Calls the listener when the server no longer accepts the session. Returns a stop function. */
   onUnauthorized(listener: () => void): () => void
 }

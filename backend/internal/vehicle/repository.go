@@ -20,6 +20,10 @@ func (r repository) list(ctx context.Context) ([]Vehicle, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Vehicle])
 }
 
+func (r repository) get(ctx context.Context, id string) (Vehicle, error) {
+	return r.one(ctx, `SELECT `+columns+` FROM vehicles WHERE id = $1`, id)
+}
+
 func (r repository) create(ctx context.Context, input Input) (Vehicle, error) {
 	return r.one(ctx, `INSERT INTO vehicles (name, type, color) VALUES ($1, $2, $3) RETURNING `+columns,
 		input.Name, input.Type, input.Color)
@@ -42,7 +46,7 @@ func (r repository) one(ctx context.Context, sql string, args ...any) (Vehicle, 
 	}
 	v, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Vehicle])
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Vehicle{}, errNotFound
+		return Vehicle{}, ErrNotFound
 	}
 	return v, err
 }
@@ -50,7 +54,7 @@ func (r repository) one(ctx context.Context, sql string, args ...any) (Vehicle, 
 func (r repository) delete(ctx context.Context, id string) error {
 	tag, err := r.pool.Exec(ctx, `DELETE FROM vehicles WHERE id = $1`, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		return errNotFound
+		return ErrNotFound
 	}
 	return err
 }
@@ -59,7 +63,7 @@ func (r repository) requireExists(ctx context.Context, id string) error {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM vehicles WHERE id = $1)`, id).Scan(&exists)
 	if err == nil && !exists {
-		return errNotFound
+		return ErrNotFound
 	}
 	return err
 }

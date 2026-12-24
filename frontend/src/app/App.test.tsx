@@ -280,54 +280,37 @@ describe('settings', () => {
 describe('login', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each(['/', '/history', '/vehicles'])('%s asks for the password and loads nothing', async (path) => {
+  it.each(['/', '/history', '/vehicles'])('%s asks for a code and loads nothing', async (path) => {
     const listVehicles = vi.fn<ApiClient['listVehicles']>().mockResolvedValue([])
     open(path, { ...createMockClient('signed-out', 0), listVehicles })
-    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
-    expect(screen.getByRole('link', { name: 'เข้าสู่ระบบด้วย Google' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'ใส่รหัส' })).toBeVisible()
     expect(listVehicles).not.toHaveBeenCalled()
   })
 
-  it('explains a refused password, then opens the page that was asked for', async () => {
+  it('explains a refused code, then opens the page that was asked for', async () => {
     const { user } = open('/vehicles', createMockClient('signed-out', 0))
-    const submit = await screen.findByRole('button', { name: 'เข้าสู่ระบบ' })
-    const field = screen.getByLabelText('รหัสผ่าน')
+    const submit = await screen.findByRole('button', { name: 'เข้าดู' })
+    const field = screen.getByLabelText('รหัส')
     await user.click(submit)
-    expect(screen.getByRole('alert')).toHaveTextContent('กรุณาใส่รหัสผ่าน')
-    for (const [text, message] of [
-      ['wrong', 'รหัสผ่านไม่ถูกต้อง'],
-      ['blocked', 'ลองผิดหลายครั้งเกินไป รอสักครู่แล้วลองอีกครั้ง'],
-    ] as const) {
-      await user.clear(field)
-      await user.type(field, text)
-      await user.click(submit)
-      expect(await screen.findByText(message)).toBeVisible()
-      expect(field).toHaveFocus()
-    }
+    expect(screen.getByRole('alert')).toHaveTextContent('กรุณาใส่รหัส')
+    await user.type(field, 'wrong')
+    await user.click(submit)
+    expect(await screen.findByText('รหัสไม่ถูกต้องหรือถูกยกเลิกแล้ว')).toBeVisible()
+    expect(field).toHaveFocus()
     await user.clear(field)
-    await user.type(field, 'made-up-password{Enter}')
+    await user.type(field, 'made-up-code{Enter}')
     expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
   })
 
   it('tells when the browser refuses the cookie', async () => {
-    const getSession = () => Promise.resolve({ authenticated: false, googleEnabled: false })
-    const { user } = open('/', { getSession })
-    await user.type(await screen.findByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
-    expect(await screen.findByText(/เบราว์เซอร์ไม่บันทึกการเข้าสู่ระบบ/)).toBeVisible()
-    expect(screen.queryByRole('link', { name: 'เข้าสู่ระบบด้วย Google' })).toBeNull()
-  })
-
-  it('shows a failed return from Google', async () => {
-    open('/?login=failed', createMockClient('signed-out', 0))
-    expect(await screen.findByText('เข้าสู่ระบบด้วย Google ไม่สำเร็จ')).toBeVisible()
+    const { user } = open('/', { getRole: () => Promise.resolve(null) })
+    await user.type(await screen.findByLabelText('รหัส'), 'made-up-code{Enter}')
+    expect(await screen.findByText(/เบราว์เซอร์ไม่บันทึกการเข้าใช้/)).toBeVisible()
   })
 
   it('retries after the session could not be read', async () => {
-    const getSession = vi
-      .fn<ApiClient['getSession']>()
-      .mockRejectedValueOnce(new Error('down'))
-      .mockResolvedValue({ authenticated: true, googleEnabled: false })
-    const { user } = open('/vehicles', { getSession })
+    const getRole = vi.fn<ApiClient['getRole']>().mockRejectedValueOnce(new Error('down')).mockResolvedValue('owner')
+    const { user } = open('/vehicles', { getRole })
     await user.click(await screen.findByRole('button', { name: 'ลองอีกครั้ง' }))
     expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
   })
@@ -336,7 +319,7 @@ describe('login', () => {
     localStorage.setItem('rodyunai-server-url', 'https://home.test')
     let accepted = true
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-      if (url.endsWith('/session')) return Promise.resolve(Response.json({ authenticated: accepted, googleEnabled: false }))
+      if (url.endsWith('/session')) return Promise.resolve(Response.json({ role: accepted ? 'owner' : null }))
       if (url.endsWith('/login')) {
         accepted = true
         return Promise.resolve(new Response(null, { status: 204 }))
@@ -350,9 +333,9 @@ describe('login', () => {
     const refresh = await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
     accepted = false
     await user.click(refresh)
-    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'ใส่รหัส' })).toBeVisible()
     expect(screen.queryByText('รถบ้าน')).toBeNull()
-    await user.type(screen.getByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
+    await user.type(screen.getByLabelText('รหัส'), 'made-up-code{Enter}')
     expect((await screen.findAllByText('รถบ้าน', {}, LONG)).length).toBeGreaterThan(0)
   })
 
@@ -364,13 +347,131 @@ describe('login', () => {
     await user.click(button)
     expect(await screen.findByText('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง')).toBeInTheDocument()
     await user.click(button)
-    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'ใส่รหัส' })).toBeVisible()
   })
 
   it('keeps Settings open before login, without the sign-out button', async () => {
     open('/settings', createMockClient('signed-out', 0))
     expect(await screen.findByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'ออกจากระบบ' })).toBeNull()
+  })
+})
+
+describe('codes of vehicles', () => {
+  it('shows a viewer one vehicle without any way to change it', async () => {
+    const { user } = open('/vehicles', createMockClient('signed-out', 0))
+    await user.type(await screen.findByLabelText('รหัส'), 'viewer{Enter}')
+    expect(await screen.findByRole('heading', { name: 'มอเตอร์ไซค์' })).toBeVisible()
+    expect(screen.getAllByRole('listitem').filter((item) => item.className.includes('card'))).toHaveLength(1)
+    expect(within(screen.getByRole('main')).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('makes, copies, replaces, and cancels a code', async () => {
+    const good = createMockClient('normal', 0)
+    const createAccessCode = vi
+      .fn<ApiClient['createAccessCode']>()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce('AAAA-AAAA-AAAA-AAAA')
+      .mockResolvedValueOnce('BBBB-BBBB-BBBB-BBBB')
+    const { user } = open('/vehicles', { ...good, createAccessCode })
+    await user.click(await screen.findByRole('button', { name: 'แชร์ รถยนต์' }))
+    const dialog = screen.getByRole('dialog', { name: 'แชร์ รถยนต์' })
+    expect(await within(dialog).findByText('ยังไม่มีรหัสสำหรับรถคันนี้')).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'สร้างรหัส' }))
+    expect(await within(dialog).findByText('สร้างรหัสไม่สำเร็จ ลองอีกครั้ง')).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'สร้างรหัส' }))
+    expect(await within(dialog).findByText('AAAA-AAAA-AAAA-AAAA')).toBeVisible()
+    expect(createAccessCode).toHaveBeenLastCalledWith('v2')
+    await user.click(within(dialog).getByRole('button', { name: 'คัดลอก' }))
+    expect(await within(dialog).findByRole('button', { name: 'คัดลอกแล้ว' })).toBeVisible()
+    expect(await navigator.clipboard.readText()).toBe('AAAA-AAAA-AAAA-AAAA')
+    await user.click(within(dialog).getByRole('button', { name: 'สร้างรหัสใหม่' }))
+    expect(await within(dialog).findByText('BBBB-BBBB-BBBB-BBBB')).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: 'คัดลอก' })).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'ยกเลิกรหัส' }))
+    expect(await within(dialog).findByText('ยังไม่มีรหัสสำหรับรถคันนี้')).toBeVisible()
+    expect(screen.queryByText('BBBB-BBBB-BBBB-BBBB')).toBeNull()
+  })
+
+  it('hides a code that may have been replaced when the answer is lost', async () => {
+    const createAccessCode = vi
+      .fn<ApiClient['createAccessCode']>()
+      .mockResolvedValueOnce('AAAA-AAAA-AAAA-AAAA')
+      .mockRejectedValueOnce(new Error('timeout'))
+    const getAccessCode = vi
+      .fn<ApiClient['getAccessCode']>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue('2026-01-10T08:00:00Z')
+    const { user } = open('/vehicles', { createAccessCode, getAccessCode })
+    await user.click(await screen.findByRole('button', { name: 'แชร์ รถยนต์' }))
+    await user.click(await screen.findByRole('button', { name: 'สร้างรหัส' }))
+    await screen.findByText('AAAA-AAAA-AAAA-AAAA')
+    await user.click(screen.getByRole('button', { name: 'สร้างรหัสใหม่' }))
+    expect(await screen.findByText('สร้างรหัสไม่สำเร็จ ลองอีกครั้ง')).toBeVisible()
+    expect(screen.queryByText('AAAA-AAAA-AAAA-AAAA')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'คัดลอก' })).toBeNull()
+    expect(screen.getByText(/มีรหัสแล้ว สร้างเมื่อ/)).toBeVisible()
+  })
+
+  it('follows a change of role in another tab', async () => {
+    const getRole = vi.fn<ApiClient['getRole']>().mockResolvedValue('owner')
+    const good = createMockClient('normal', 0)
+    const listVehicles = vi.fn(good.listVehicles)
+    open('/vehicles', { getRole, listVehicles })
+    await screen.findByRole('button', { name: 'แชร์ รถยนต์' })
+    const returnToTab = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+
+    await returnToTab() // nothing changed, so nothing loads again
+    expect(listVehicles).toHaveBeenCalledTimes(1)
+
+    getRole.mockResolvedValue('viewer')
+    listVehicles.mockImplementation(async () => (await good.listVehicles()).slice(0, 1))
+    await returnToTab()
+    expect(await screen.findByRole('heading', { name: 'มอเตอร์ไซค์' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull()
+    expect(within(screen.getByRole('main')).queryAllByRole('button')).toHaveLength(0)
+
+    getRole.mockRejectedValueOnce(new Error('down'))
+    await returnToTab()
+    expect(screen.getByRole('heading', { name: 'มอเตอร์ไซค์' })).toBeVisible()
+
+    getRole.mockResolvedValue(null)
+    await returnToTab()
+    expect(await screen.findByLabelText('รหัส')).toBeVisible()
+  })
+
+  it('hides the code while typing unless asked', async () => {
+    const { user } = open('/', createMockClient('signed-out', 0))
+    const field = await screen.findByLabelText('รหัส')
+    expect(field).toHaveAttribute('type', 'password')
+    await user.click(screen.getByRole('button', { name: 'แสดงรหัส' }))
+    expect(field).toHaveAttribute('type', 'text')
+    await user.type(field, 'wrong{Enter}')
+    await screen.findByText('รหัสไม่ถูกต้องหรือถูกยกเลิกแล้ว')
+    expect(field).toHaveAttribute('type', 'password')
+  })
+
+  it('does not show an old code when the dialog opens again', async () => {
+    const { user } = open('/vehicles')
+    const button = await screen.findByRole('button', { name: 'แชร์ รถยนต์' })
+    await user.click(button)
+    await user.click(await screen.findByRole('button', { name: 'สร้างรหัส' }))
+    await screen.findByText('MADE-UPC0-DEF0-RT35')
+    await user.click(within(screen.getByRole('dialog', { name: 'แชร์ รถยนต์' })).getByRole('button', { name: 'ปิด' }))
+    await user.click(button)
+    expect(await screen.findByText(/มีรหัสแล้ว สร้างเมื่อ/)).toBeVisible()
+    expect(screen.queryByText('MADE-UPC0-DEF0-RT35')).toBeNull()
+  })
+
+  it('recovers when the code cannot be read', async () => {
+    const getAccessCode = vi
+      .fn<ApiClient['getAccessCode']>()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue(null)
+    const { user } = open('/vehicles', { getAccessCode })
+    await user.click(await screen.findByRole('button', { name: 'แชร์ รถยนต์' }))
+    await user.click(await screen.findByRole('button', { name: 'ลองอีกครั้ง' }))
+    expect(await screen.findByText('ยังไม่มีรหัสสำหรับรถคันนี้')).toBeVisible()
   })
 })
 
@@ -388,7 +489,7 @@ describe('server connection', () => {
     vi.stubGlobal('fetch', (url: string) => {
       if (url === 'https://home.test/api/health') return Promise.resolve(Response.json({ status: 'ok' }))
       if (url === 'https://home.test/api/session')
-        return Promise.resolve(Response.json({ authenticated: true, googleEnabled: false }))
+        return Promise.resolve(Response.json({ role: 'owner' }))
       if (url === 'https://home.test/api/vehicles')
         return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
       return Promise.resolve(Response.json(null))
@@ -446,7 +547,7 @@ describe('server connection', () => {
     const login: ApiClient['login'] = (password) =>
       new Promise((resolve) => (finish = () => resolve(good.login(password))))
     const { user } = open('/vehicles', { ...good, login })
-    await user.type(await screen.findByLabelText('รหัสผ่าน'), 'made-up-password{Enter}')
+    await user.type(await screen.findByLabelText('รหัส'), 'made-up-code{Enter}')
     await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
     await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
     await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))

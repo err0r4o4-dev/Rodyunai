@@ -1,26 +1,30 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Share2, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { isOld, relativeTime } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
+import { useSession } from '../../shared/state/session'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { Button } from '../../shared/ui/Button'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { ErrorNotice, LoadingLabel, NoVehicles, OldDataWarning, Skeleton } from '../../shared/ui/states'
 import { ColorDot, VehicleIcon } from '../../shared/ui/VehicleIcon'
 import { DeleteDialog } from './DeleteDialog'
+import { ShareDialog } from './ShareDialog'
 import { VehicleDialog } from './VehicleDialog'
 
 type Editing = { open: boolean; item: VehicleItem | null; session: number }
 
 export function VehiclesPage() {
   const { vehicles, loading, failed, refresh } = useVehicles()
+  const isOwner = useSession().role === 'owner'
   const now = useNow()
   const navigate = useNavigate()
   const { state } = useLocation()
   const page = useRef<HTMLDivElement>(null)
   const askedToAdd = Boolean((state as { add?: boolean } | null)?.add)
-  const [form, setForm] = useState<Editing>({ open: askedToAdd, item: null, session: 0 })
+  const [form, setForm] = useState<Editing>({ open: askedToAdd && isOwner, item: null, session: 0 })
+  const [sharing, setSharing] = useState<Editing>({ open: false, item: null, session: 0 })
   const [deleting, setDeleting] = useState<Editing>({ open: false, item: null, session: 0 })
 
   // Clear the request so a page reload does not open the form again.
@@ -31,6 +35,8 @@ export function VehiclesPage() {
   // A new session resets the fields each time a dialog opens.
   const openForm = (item: VehicleItem | null) =>
     setForm(({ session }) => ({ open: true, item, session: session + 1 }))
+  const openShare = (item: VehicleItem) =>
+    setSharing(({ session }) => ({ open: true, item, session: session + 1 }))
   const openDelete = (item: VehicleItem) =>
     setDeleting(({ session }) => ({ open: true, item, session: session + 1 }))
 
@@ -43,7 +49,7 @@ export function VehiclesPage() {
 
   return (
     <div ref={page} className="p-4 lg:p-8">
-      <PageHeader title="รถของฉัน">{vehicles && vehicles.length > 0 && addButton}</PageHeader>
+      <PageHeader title="รถของฉัน">{isOwner && vehicles && vehicles.length > 0 && addButton}</PageHeader>
       {failed && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
       {!vehicles && !failed && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -69,14 +75,19 @@ export function VehiclesPage() {
                 </p>
                 {item.latest && isOld(item.latest.seenAt, now) && <OldDataWarning />}
               </div>
-              <div className="grid grid-cols-2 divide-x divide-line border-t border-line">
-                <Button variant="ghost" aria-label={`แก้ไข ${item.name}`} onClick={() => openForm(item)}>
-                  <Pencil aria-hidden className="size-5" />
-                </Button>
-                <Button variant="ghost" aria-label={`ลบ ${item.name}`} onClick={() => openDelete(item)}>
-                  <Trash2 aria-hidden className="size-5" />
-                </Button>
-              </div>
+              {isOwner && (
+                <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+                  <Button variant="ghost" aria-label={`แชร์ ${item.name}`} onClick={() => openShare(item)}>
+                    <Share2 aria-hidden className="size-5" />
+                  </Button>
+                  <Button variant="ghost" aria-label={`แก้ไข ${item.name}`} onClick={() => openForm(item)}>
+                    <Pencil aria-hidden className="size-5" />
+                  </Button>
+                  <Button variant="ghost" aria-label={`ลบ ${item.name}`} onClick={() => openDelete(item)}>
+                    <Trash2 aria-hidden className="size-5" />
+                  </Button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -87,6 +98,12 @@ export function VehiclesPage() {
         item={form.item}
         session={form.session}
         onClose={() => setForm((current) => ({ ...current, open: false }))}
+      />
+      <ShareDialog
+        open={sharing.open}
+        item={sharing.item}
+        session={sharing.session}
+        onClose={() => setSharing((current) => ({ ...current, open: false }))}
       />
       <DeleteDialog
         open={deleting.open}

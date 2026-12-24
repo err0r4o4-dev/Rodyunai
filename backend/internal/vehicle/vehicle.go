@@ -50,7 +50,8 @@ var (
 	idPattern     = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
 	keyRefPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
-	errNotFound = apperr.New(apperr.NotFound, "vehicle not found")
+	// ErrNotFound is the answer for a vehicle that does not exist.
+	ErrNotFound = apperr.New(apperr.NotFound, "vehicle not found")
 )
 
 type Service struct{ repo repository }
@@ -58,6 +59,13 @@ type Service struct{ repo repository }
 func NewService(pool *pgxpool.Pool) *Service { return &Service{repository{pool}} }
 
 func (s *Service) List(ctx context.Context) ([]Vehicle, error) { return s.repo.list(ctx) }
+
+func (s *Service) Get(ctx context.Context, id string) (Vehicle, error) {
+	if !idPattern.MatchString(id) {
+		return Vehicle{}, ErrNotFound
+	}
+	return s.repo.get(ctx, id)
+}
 
 func (s *Service) Create(ctx context.Context, input Input) (Vehicle, error) {
 	if err := clean(&input.Name, &input.Type, &input.Color); err != nil {
@@ -71,7 +79,7 @@ func (s *Service) Update(ctx context.Context, id string, patch Patch) (Vehicle, 
 		return Vehicle{}, err
 	}
 	if !idPattern.MatchString(id) {
-		return Vehicle{}, errNotFound
+		return Vehicle{}, ErrNotFound
 	}
 	return s.repo.update(ctx, id, patch)
 }
@@ -79,7 +87,7 @@ func (s *Service) Update(ctx context.Context, id string, patch Patch) (Vehicle, 
 // Delete also removes the vehicle's tags and locations.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	if !idPattern.MatchString(id) {
-		return errNotFound
+		return ErrNotFound
 	}
 	return s.repo.delete(ctx, id)
 }
@@ -87,7 +95,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // RequireExists returns a NotFound error when there is no such vehicle.
 func (s *Service) RequireExists(ctx context.Context, id string) error {
 	if !idPattern.MatchString(id) {
-		return errNotFound
+		return ErrNotFound
 	}
 	return s.repo.requireExists(ctx, id)
 }
