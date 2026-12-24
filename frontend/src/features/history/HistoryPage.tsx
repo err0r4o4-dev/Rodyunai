@@ -4,6 +4,8 @@ import {
   dateRange,
   isOld,
   isRangeInvalid,
+  isRangeTooLong,
+  MAX_RANGE_DAYS,
   type CustomRange,
   type RangePreset,
 } from '../../shared/lib/time'
@@ -57,9 +59,16 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
 
   const isCustom = preset === 'custom'
   const incomplete = isCustom && (!custom.start || !custom.end)
-  const invalid = isCustom && !incomplete && isRangeInvalid(custom)
+  const rangeError =
+    !isCustom || incomplete
+      ? null
+      : isRangeInvalid(custom)
+        ? 'วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด'
+        : isRangeTooLong(custom)
+          ? `เลือกได้ครั้งละไม่เกิน ${MAX_RANGE_DAYS} วัน`
+          : null
   const query =
-    incomplete || invalid ? null : { vehicleId: vehicle.id, ...dateRange(preset, today, custom) }
+    incomplete || rangeError ? null : { vehicleId: vehicle.id, ...dateRange(preset, today, custom) }
   const { locations, failed, retry } = useHistory(query)
   const grouped = preset === 'week' || (isCustom && custom.start !== custom.end)
 
@@ -71,8 +80,8 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
         className="field mt-1 text-base"
         value={custom[field]}
         max={today}
-        aria-invalid={invalid}
-        aria-describedby={invalid ? 'range-error' : undefined}
+        aria-invalid={Boolean(rangeError)}
+        aria-describedby={rangeError ? 'range-error' : undefined}
         onChange={(event) => setCustom({ ...custom, [field]: event.target.value })}
       />
     </label>
@@ -107,9 +116,9 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
             {dateField('start', 'วันเริ่มต้น')}
             {dateField('end', 'วันสิ้นสุด')}
           </div>
-          {invalid && (
+          {rangeError && (
             <p id="range-error" role="alert" className="mt-2 text-sm text-danger">
-              วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด
+              {rangeError}
             </p>
           )}
         </div>

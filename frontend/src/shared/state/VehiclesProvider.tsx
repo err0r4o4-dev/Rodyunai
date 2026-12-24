@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../api/context'
+import { NoServerError } from '../api/http'
 import type { VehicleInput } from '../types'
 import { VehiclesContext, type VehicleItem } from './vehicles'
 
@@ -8,6 +9,7 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
   const [vehicles, setVehicles] = useState<VehicleItem[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [needsServer, setNeedsServer] = useState(false)
   const [chosenId, setChosenId] = useState<string | null>(null)
   // A response is ignored when a newer load or a mutation started after it.
   const version = useRef(0)
@@ -22,11 +24,13 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
       if (current !== version.current) return false
       setVehicles(items)
       setFailed(false)
+      setNeedsServer(false)
       setLoading(false)
       return true
-    } catch {
+    } catch (error) {
       if (current !== version.current) return false
       setFailed(true)
+      setNeedsServer(error instanceof NoServerError)
       setLoading(false)
       return false
     }
@@ -42,6 +46,13 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     return load()
   }, [load])
+
+  const reset = useCallback(() => {
+    setVehicles(null)
+    setFailed(false)
+    setNeedsServer(false)
+    void refresh()
+  }, [refresh])
 
   const save = useCallback(
     async (input: VehicleInput, id?: string) => {
@@ -74,8 +85,19 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
   const selectedId = selected?.id ?? null
 
   const value = useMemo(
-    () => ({ vehicles, loading, failed, selectedId, select: setChosenId, refresh, save, remove }),
-    [vehicles, loading, failed, selectedId, refresh, save, remove],
+    () => ({
+      vehicles,
+      loading,
+      failed,
+      needsServer,
+      selectedId,
+      select: setChosenId,
+      refresh,
+      reset,
+      save,
+      remove,
+    }),
+    [vehicles, loading, failed, needsServer, selectedId, refresh, reset, save, remove],
   )
   return <VehiclesContext value={value}>{children}</VehiclesContext>
 }

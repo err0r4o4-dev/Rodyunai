@@ -1,7 +1,8 @@
 import { CarFront, History, MapPin, Settings } from 'lucide-react'
 import { Suspense } from 'react'
-import { NavLink, Outlet } from 'react-router'
-import { LoadingLabel, Skeleton } from '../shared/ui/states'
+import { NavLink, Outlet, useLocation } from 'react-router'
+import { useVehicles } from '../shared/state/vehicles'
+import { LoadingLabel, NoServer, Skeleton } from '../shared/ui/states'
 
 const MENU = [
   { to: '/', label: 'แผนที่', icon: MapPin },
@@ -11,6 +12,8 @@ const MENU = [
 ]
 
 export function Layout() {
+  const { needsServer } = useVehicles()
+  const { pathname } = useLocation()
   return (
     <div className="flex h-dvh flex-col-reverse lg:flex-row">
       <nav
@@ -49,7 +52,13 @@ export function Layout() {
             </div>
           }
         >
-          <Outlet />
+          {needsServer && pathname !== '/settings' ? (
+            <div className="mx-auto max-w-xl p-4 lg:p-8">
+              <NoServer />
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </Suspense>
       </main>
     </div>

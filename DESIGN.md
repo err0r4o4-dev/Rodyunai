@@ -66,6 +66,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Never use "Live", "สด", "real-time", or "ตำแหน่งปัจจุบัน" in the UI.
 - Show the full time in `Asia/Bangkok` next to the relative time in detail views.
 - Data is old when `now - seenAt > 24 hours`.
+- Before a server is set, show "ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์" and a "ไปที่ตั้งค่า" button on every page except Settings.
 - When a refresh fails, keep the existing data on screen and show the error with it.
 
 ## 1. Map ("แผนที่")
@@ -99,7 +100,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Loading | Skeletons for the list and map |
 | Empty | "ไม่พบตำแหน่งในช่วงนี้", or "ยังไม่มีรถ" + "เพิ่มรถ" button |
 | Error | Shared error text. Keep the selected vehicle and range |
-| Invalid range | "วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด" below the date fields |
+| Invalid range | "วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด" or "เลือกได้ครั้งละไม่เกิน 31 วัน" below the date fields |
 | Older than 24 hours | Warning at the top when the vehicle's latest point is older than 24 hours |
 
 ## 3. My Vehicles ("รถของฉัน")
@@ -107,7 +108,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Each card shows the type icon, color, name, time, and edit and delete buttons with accessible names.
 - The add and edit form has name (required), type ("มอเตอร์ไซค์", "รถยนต์", "จักรยาน", "อื่นๆ"), and color.
 - Adding a vehicle on the website does not link a tag. Show "ยังไม่พบตำแหน่ง" until data arrives.
-- Before deleting, ask "ลบ {ชื่อรถ}?" and explain the effect on history according to decision D5 in `PLANS.md`.
+- Before deleting, ask "ลบ {ชื่อรถ}?" and explain: "รถคันนี้จะหายไปจากแผนที่และรายการรถ ประวัติตำแหน่งทั้งหมดของรถคันนี้จะถูกลบด้วยและกู้คืนไม่ได้".
 
 | State | Display |
 | --- | --- |
@@ -120,7 +121,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 ## 4. Settings ("ตั้งค่า")
 
 - Theme: "มืด" or "สว่าง". Apply the change immediately.
-- Server connection: a URL field and a "เชื่อมต่อ" button that checks `/api/health` before saving. Phase 1 uses a mock result.
+- Server connection: a URL field and a "เชื่อมต่อ" button that checks `/api/health` before saving. After saving, load everything again from the new server.
 - This URL is the RodYuNai backend, not Macless-Haystack.
 - The URL in the prototype is an example, not a real server.
 

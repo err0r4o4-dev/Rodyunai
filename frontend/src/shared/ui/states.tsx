@@ -1,4 +1,4 @@
-import { CarFront, CircleAlert, Plus, TriangleAlert } from 'lucide-react'
+import { CarFront, CircleAlert, Plus, ServerOff, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button, buttonClass } from './Button'
@@ -67,6 +67,18 @@ export function NoVehicles({ action }: { action?: ReactNode }) {
           เพิ่มรถ
         </Link>
       )}
+    </div>
+  )
+}
+
+export function NoServer() {
+  return (
+    <div className="appear flex flex-col items-center gap-4 rounded-xl border border-line bg-panel px-6 py-10 text-center">
+      <ServerOff aria-hidden className="size-10 text-ink-muted" />
+      <h1 className="text-lg font-semibold">ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์</h1>
+      <Link to="/settings" className={buttonClass('primary')}>
+        ไปที่ตั้งค่า
+      </Link>
     </div>
   )
 }

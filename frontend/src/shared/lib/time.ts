@@ -56,6 +56,15 @@ const startOfDay = (date: string, offsetDays = 0) =>
 
 export const isRangeInvalid = ({ start, end }: CustomRange) => start > end
 
+/** The API accepts at most this many days, counting both the start and end dates. */
+export const MAX_RANGE_DAYS = 31
+
+export function isRangeTooLong({ start, end }: CustomRange) {
+  const days = (Date.parse(end) - Date.parse(start)) / DAY + 1
+  // Browsers let people type years that do not parse. NaN must count as too long.
+  return !(days <= MAX_RANGE_DAYS)
+}
+
 /** Returns a half-open range: from <= seenAt < to. */
 export function dateRange(preset: RangePreset, today: string, custom?: CustomRange) {
   if (preset === 'custom' && custom) {

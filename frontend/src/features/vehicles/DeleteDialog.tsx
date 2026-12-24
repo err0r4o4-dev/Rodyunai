@@ -44,8 +44,9 @@ export function DeleteDialog({ open, item, session, onClose, onDeleted }: Props)
 
   return (
     <Dialog open={open} onClose={handleClose} locked={busy} title={`ลบ ${item?.name ?? ''}?`}>
-      {/* The effect on history depends on decision D5 in PLANS.md. */}
-      <p className="text-ink-muted">รถคันนี้จะหายไปจากแผนที่และรายการรถ</p>
+      <p className="text-ink-muted">
+        รถคันนี้จะหายไปจากแผนที่และรายการรถ ประวัติตำแหน่งทั้งหมดของรถคันนี้จะถูกลบด้วยและกู้คืนไม่ได้
+      </p>
       {failedSession === session && (
         <p role="alert" className="appear mt-3 text-danger">
           ลบไม่สำเร็จ ลองอีกครั้ง

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bangkokDate, dateRange, isOld, isRangeInvalid, relativeTime } from './time'
+import { bangkokDate, dateRange, isOld, isRangeInvalid, isRangeTooLong, relativeTime } from './time'
 
 const at = (iso: string) => new Date(iso).getTime()
 
@@ -47,5 +47,12 @@ describe('dateRange', () => {
   it('rejects a start after the end but allows the same day', () => {
     expect(isRangeInvalid({ start: '2026-01-02', end: '2026-01-01' })).toBe(true)
     expect(isRangeInvalid({ start: '2026-01-02', end: '2026-01-02' })).toBe(false)
+  })
+  it('allows up to 31 days including both ends', () => {
+    expect(isRangeTooLong({ start: '2026-01-01', end: '2026-01-31' })).toBe(false)
+    expect(isRangeTooLong({ start: '2026-01-01', end: '2026-02-01' })).toBe(true)
+  })
+  it('treats a year the browser cannot parse as too long', () => {
+    expect(isRangeTooLong({ start: '2026-01-01', end: '20260-01-01' })).toBe(true)
   })
 })

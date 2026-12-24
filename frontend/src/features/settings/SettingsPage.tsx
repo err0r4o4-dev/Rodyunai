@@ -2,7 +2,8 @@ import { CircleAlert, CircleCheck, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useApi } from '../../shared/api/context'
-import { readStorage, writeStorage } from '../../shared/lib/storage'
+import { readServerUrl, writeServerUrl } from '../../shared/lib/serverUrl'
+import { writeStorage } from '../../shared/lib/storage'
 import { isOld } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
 import { useVehicles } from '../../shared/state/vehicles'
@@ -73,8 +74,6 @@ function ThemeCard() {
   )
 }
 
-const SERVER_KEY = 'rodyunai-server-url'
-
 function parseServerUrl(text: string): string | null {
   if (!URL.canParse(text.trim())) return null
   const url = new URL(text.trim())
@@ -85,7 +84,8 @@ function parseServerUrl(text: string): string | null {
 
 function ServerCard() {
   const api = useApi()
-  const [saved, setSaved] = useState(() => readStorage(SERVER_KEY))
+  const { reset } = useVehicles()
+  const [saved, setSaved] = useState(readServerUrl)
   const [text, setText] = useState(saved ?? '')
   const [status, setStatus] = useState<'idle' | 'busy' | 'ok' | 'failed'>('idle')
 
@@ -95,7 +95,9 @@ function ServerCard() {
       const url = parseServerUrl(text)
       if (!url) throw new Error('Invalid URL')
       await api.checkHealth(url)
-      writeStorage(SERVER_KEY, url)
+      writeServerUrl(url)
+      // Vehicles from the previous server must not stay on screen.
+      reset()
       setSaved(url)
       setText(url)
       setStatus('ok')

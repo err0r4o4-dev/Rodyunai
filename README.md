@@ -2,7 +2,7 @@
 
 A web app that shows where your vehicles were last seen. It supports multiple vehicles of any brand or model, and one website works on iOS, Android, and desktop.
 
-> Status: the website works with mock data. The API and database work but are not connected to the website yet. The collector passes its tests but has not handled a real report yet. The first board runs the tag firmware, but its location accuracy has not been verified yet.
+> Status: the website reads the real API on this computer. The collector has saved its first real reports. Phones cannot open the website yet. The first board runs the tag firmware, but its location accuracy has not been verified yet.
 
 ![Desktop prototype](docs/prototype-desktop.png)
 
@@ -56,16 +56,16 @@ Use this only with your own vehicles. Private keys stay on the backend, and the 
 
 ## Getting Started
 
-The website needs Node.js 24.15 or later. It shows made-up data and does not connect to a real vehicle yet.
+The website needs Node.js 24.15 or later.
 
 ```powershell
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open <http://127.0.0.1:5173>. Changes to vehicles are lost when the page reloads.
+Open <http://127.0.0.1:5176>. The first time, start the API as described below, then open Settings, enter `http://127.0.0.1:8081`, and press "เชื่อมต่อ". The browser remembers this URL.
 
-Add `?mock=` to the URL to see other states: `empty`, `error`, `refresh-error`, `save-error`, or `slow`. For example, <http://127.0.0.1:5173/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error.
+To see the website with made-up data, add `?mock=normal` to the URL. This works only with `npm run dev`, and changes are lost when the page reloads. Other states are `empty`, `error`, `refresh-error`, `save-error`, or `slow`. For example, <http://127.0.0.1:5176/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error. A URL that connects in this mode is still saved, so set the real one again afterwards.
 
 ### API and database
 

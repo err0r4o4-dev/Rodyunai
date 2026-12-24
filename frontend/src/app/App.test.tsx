@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../shared/api/client'
+import { createHttpClient } from '../shared/api/http'
 import { createMockClient } from '../shared/api/mock'
+import { readServerUrl } from '../shared/lib/serverUrl'
 import type { Location } from '../shared/types'
 import { App } from './App'
 
@@ -132,6 +134,19 @@ describe('history', () => {
     expect(screen.getByText('วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด')).toBeVisible()
     expect(getHistory).not.toHaveBeenCalled()
   })
+
+  it('rejects a range longer than 31 days without calling the API', async () => {
+    const getHistory = vi.fn<ApiClient['getHistory']>().mockResolvedValue([])
+    const { user } = open('/history', { getHistory })
+    await user.click(await screen.findByRole('radio', { name: 'กำหนดเอง' }, LONG))
+    const start = screen.getByLabelText('วันเริ่มต้น')
+    await user.clear(start)
+    getHistory.mockClear()
+    await user.type(start, '2020-01-01')
+    expect(screen.getByText('เลือกได้ครั้งละไม่เกิน 31 วัน')).toBeVisible()
+    expect(start).toHaveAttribute('aria-invalid', 'true')
+    expect(getHistory).not.toHaveBeenCalled()
+  })
 })
 
 describe('vehicles', () => {
@@ -162,6 +177,7 @@ describe('vehicles', () => {
     const { user } = open('/vehicles')
     await user.click(await screen.findByRole('button', { name: 'ลบ รถยนต์' }))
     const dialog = screen.getByRole('dialog', { name: 'ลบ รถยนต์?' })
+    expect(within(dialog).getByText(/ประวัติตำแหน่งทั้งหมดของรถคันนี้จะถูกลบด้วย/)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'รถยนต์' })).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'ลบ' }))
     expect(await screen.findByText('ลบแล้ว')).toBeInTheDocument()
@@ -191,5 +207,46 @@ describe('settings', () => {
       expect(await screen.findByText('เชื่อมต่อไม่สำเร็จ ตรวจ URL แล้วลองอีกครั้ง')).toBeVisible()
       expect(localStorage.getItem('rodyunai-server-url')).toBe('https://example.com')
     }
+  })
+})
+
+describe('server connection', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['/', '/history', '/vehicles'])('%s asks for a server before one is set', async (path) => {
+    open(path, createHttpClient(readServerUrl))
+    expect(await screen.findByText('ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์', {}, LONG)).toBeVisible()
+    expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
+    expect(screen.getByRole('link', { name: 'ไปที่ตั้งค่า' })).toHaveAttribute('href', '/settings')
+  })
+
+  it('loads vehicles from a newly connected server', async () => {
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url === 'https://home.test/api/health') return Promise.resolve(Response.json({ status: 'ok' }))
+      if (url === 'https://home.test/api/vehicles')
+        return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
+      return Promise.resolve(Response.json(null))
+    })
+    const { user } = open('/settings', createHttpClient(readServerUrl))
+    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://home.test')
+    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
+    expect(await screen.findByText('เชื่อมต่อแล้ว')).toBeVisible()
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    expect(await screen.findByRole('heading', { name: 'รถบ้าน' })).toBeVisible()
+  })
+
+  it('does not keep vehicles of the old server when the new one fails to load', async () => {
+    const good = createMockClient('normal', 0)
+    const listVehicles = vi.fn(good.listVehicles)
+    const { user } = open('/vehicles', { listVehicles })
+    await screen.findByRole('heading', { name: 'รถยนต์' })
+    listVehicles.mockRejectedValue(new Error('down'))
+    await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
+    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
+    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
+    await screen.findByText('เชื่อมต่อแล้ว')
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    expect(await screen.findByText('โหลดข้อมูลไม่สำเร็จ')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull()
   })
 })

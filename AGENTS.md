@@ -62,7 +62,7 @@ The planned layout of all parts is in `PLANS.md`.
 
 - `docs/`: reference images.
 - `.claude/skills/`: project skills.
-- `frontend/`: web app. It uses mock data until Phase 5.
+- `frontend/`: web app. It reads the API. Mock data is only for tests and `?mock=` in development.
 - `backend/`: Go API and the collector.
 - `backend/migrations/`: SQL applied when the server starts. Add a new file for every schema change.
 - `compose.yaml`: API and PostgreSQL. `backend/compose.test.yaml`: throwaway database for tests.
