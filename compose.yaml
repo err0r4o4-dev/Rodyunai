@@ -29,7 +29,7 @@ services:
     secrets: [postgres_password]
     # There is no login yet, so only this machine may connect.
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8080"
     networks: [data, web]
     depends_on:
       postgres:

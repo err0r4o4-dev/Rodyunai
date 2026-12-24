@@ -81,7 +81,7 @@ Do not run it again later: the existing database keeps the first password.
 
 ```powershell
 docker compose up -d --build --wait
-Invoke-RestMethod http://127.0.0.1:8080/api/health
+Invoke-RestMethod http://127.0.0.1:8081/api/health
 ```
 
 Only this computer can reach the API, and the database has no open port. `docker compose down` stops both and keeps the data.
