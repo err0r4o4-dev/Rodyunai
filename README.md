@@ -218,7 +218,13 @@ Steps marked **home** run in PowerShell on this computer. The others run on the 
 5. Register the Apple ID: `docker compose -f compose.prod.yaml run --rm haystack`. Press Ctrl+C once it says `serving at`. Macless-Haystack cannot ask for the login in the background, so do this before the next step.
 6. Start everything: `docker compose -f compose.prod.yaml up -d --wait`
 7. Make a new owner's code: `docker compose -f compose.prod.yaml exec api /server new-owner-code`
-8. **home** Upload `frontend/dist` to Cloudflare. The tool for this is not decided yet.
+8. **home** Build the website as shown above, then upload it. `login` opens the browser and is needed once.
+
+   ```powershell
+   npx --yes wrangler@4.177.0 login
+   npx --yes wrangler@4.177.0 deploy --config frontend/wrangler.jsonc
+   ```
+
 9. Test the owner's code, the code of a vehicle, the map, and the history. After 5 minutes without use, load the page again. After 15 minutes, look for `collected reports` in `docker compose -f compose.prod.yaml logs api`.
 
 To go back, run `docker compose -f compose.prod.yaml down` without `-v`, then remove `HAYSTACK_URL` from `.env` at home and run `docker compose up -d`.
