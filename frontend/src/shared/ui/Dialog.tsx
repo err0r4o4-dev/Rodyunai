@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { Button } from './Button'
+import { Button, ICON_BUTTON } from './Button'
 
 type Props = {
   open: boolean
@@ -47,12 +47,12 @@ export function Dialog({ open, onClose, title, locked = false, children }: Props
         if (event.target === ref.current && !locked) onClose()
       }}
     >
-      <div className="p-5">
+      <div className="p-5 lg:p-6">
         <div className="mb-4 flex items-start justify-between gap-3">
-          <h2 id={titleId} className="pt-2 text-lg font-semibold wrap-anywhere">
+          <h2 id={titleId} className="pt-2 text-lg pointer-fine:pt-1 font-semibold wrap-anywhere">
             {title}
           </h2>
-          <Button variant="ghost" className="w-11 shrink-0 px-0" aria-label="ปิด" disabled={locked} onClick={onClose}>
+          <Button variant="ghost" className={`-mr-2 ${ICON_BUTTON}`} aria-label="ปิด" disabled={locked} onClick={onClose}>
             <X aria-hidden className="size-5" />
           </Button>
         </div>

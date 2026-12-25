@@ -1,4 +1,4 @@
-import { CarFront, CircleAlert, Plus, ServerOff, TriangleAlert } from 'lucide-react'
+import { CarFront, CircleAlert, Plus, ServerOff, TriangleAlert, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button, buttonClass } from './Button'
@@ -34,7 +34,7 @@ export function ErrorNotice({
   return (
     <div
       role="alert"
-      className={`appear flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger bg-panel p-3 ${className}`}
+      className={`appear flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger bg-panel py-2 pr-2 pl-4 ${className}`}
     >
       <p className="flex items-center gap-2 text-danger">
         <CircleAlert aria-hidden className="size-5 shrink-0" />
@@ -56,29 +56,53 @@ export function OldDataWarning({ children }: { children?: ReactNode }) {
   )
 }
 
+type EmptyProps = {
+  icon: LucideIcon
+  title: string
+  hint?: string
+  /** Set when the page has no other heading. */
+  heading?: boolean
+  children?: ReactNode
+}
+
+export function EmptyState({ icon: Icon, title, hint, heading = false, children }: EmptyProps) {
+  const Title = heading ? 'h1' : 'p'
+  return (
+    <div className="card appear flex flex-col items-center px-6 py-12 text-center">
+      <span className="mb-4 grid size-12 place-items-center rounded-xl bg-accent-soft text-ink">
+        <Icon aria-hidden className="size-6" />
+      </span>
+      <Title className="text-lg font-semibold">{title}</Title>
+      {hint && <p className="mt-1 max-w-sm text-sm text-ink-muted">{hint}</p>}
+      {children && <div className="mt-5">{children}</div>}
+    </div>
+  )
+}
+
 export function NoVehicles({ action }: { action?: ReactNode }) {
   return (
-    <div className="appear flex flex-col items-center gap-4 rounded-xl border border-line bg-panel px-6 py-10 text-center">
-      <CarFront aria-hidden className="size-10 text-ink-muted" />
-      <p className="text-lg font-semibold">ยังไม่มีรถ</p>
+    <EmptyState icon={CarFront} title="ยังไม่มีรถ" hint="เพิ่มรถคันแรกเพื่อดูตำแหน่งที่พบล่าสุด">
       {action ?? (
         <Link to="/vehicles" state={{ add: true }} className={buttonClass('primary')}>
           <Plus aria-hidden className="size-5" />
           เพิ่มรถ
         </Link>
       )}
-    </div>
+    </EmptyState>
   )
 }
 
 export function NoServer() {
   return (
-    <div className="appear flex flex-col items-center gap-4 rounded-xl border border-line bg-panel px-6 py-10 text-center">
-      <ServerOff aria-hidden className="size-10 text-ink-muted" />
-      <h1 className="text-lg font-semibold">ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์</h1>
+    <EmptyState
+      icon={ServerOff}
+      title="ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์"
+      hint="ใส่ URL ของเซิร์ฟเวอร์ก่อนเริ่มใช้งาน"
+      heading
+    >
       <Link to="/settings" className={buttonClass('primary')}>
         ไปที่ตั้งค่า
       </Link>
-    </div>
+    </EmptyState>
   )
 }

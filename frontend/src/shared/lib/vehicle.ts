@@ -7,6 +7,9 @@ export const VEHICLE_TYPES: { value: VehicleType; label: string }[] = [
   { value: 'other', label: 'อื่นๆ' },
 ]
 
+export const typeLabel = (type: VehicleType) =>
+  VEHICLE_TYPES.find(({ value }) => value === type)?.label ?? 'อื่นๆ'
+
 export const VEHICLE_COLORS = [
   { value: '#2ACFB4', label: 'เขียวมินต์' },
   { value: '#F96D8B', label: 'ชมพู' },

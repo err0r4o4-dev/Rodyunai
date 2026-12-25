@@ -1,20 +1,18 @@
 import { CircleAlert, CircleCheck, Moon, Sun } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { useApi } from '../../shared/api/context'
 import { readServerUrl, writeServerUrl } from '../../shared/lib/serverUrl'
-import { writeStorage } from '../../shared/lib/storage'
+import { setTheme, useTheme } from '../../shared/lib/theme'
 import { isOld } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
 import { useSession } from '../../shared/state/session'
+import { useSignOut } from '../../shared/state/useSignOut'
 import { useVehicles } from '../../shared/state/vehicles'
 import { Button } from '../../shared/ui/Button'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { Segmented } from '../../shared/ui/Segmented'
 import { OldDataWarning } from '../../shared/ui/states'
-import { useToast } from '../../shared/ui/toast'
-
-type Theme = 'dark' | 'light'
 
 export function SettingsPage() {
   const { vehicles } = useVehicles()
@@ -23,17 +21,17 @@ export function SettingsPage() {
   const old = vehicles?.filter((item) => item.latest && isOld(item.latest.seenAt, now)) ?? []
 
   return (
-    <div className="max-w-3xl p-4 lg:p-8">
-      <PageHeader title="ตั้งค่า" />
-      <div className="flex flex-col gap-4">
+    <div className="mx-auto max-w-5xl p-4 lg:px-8 lg:py-6">
+      <PageHeader title="ตั้งค่า" description="ธีม เซิร์ฟเวอร์ และบัญชีบนอุปกรณ์นี้" />
+      <div className="flex flex-col">
         {old.length > 0 && (
-          <div className="card appear flex flex-wrap items-center justify-between gap-x-4 border-warning px-3 py-1">
+          <div className="card appear mb-4 flex flex-wrap items-center justify-between gap-x-4 border-warning px-4 py-1">
             <OldDataWarning>
               ข้อมูลเก่ากว่า 24 ชั่วโมง: {old.map((item) => item.name).join(', ')}
             </OldDataWarning>
             <Link
-                to="/"
-                className="inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-ink underline transition-colors duration-150 hover:bg-hover active:bg-accent-soft"
+              to="/"
+              className="inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-ink underline transition-colors duration-150 hover:bg-hover active:bg-accent-soft"
               >
               ดูบนแผนที่
             </Link>
@@ -47,62 +45,51 @@ export function SettingsPage() {
   )
 }
 
-function AccountCard() {
-  const { signOut } = useSession()
-  const toast = useToast()
-  const navigate = useNavigate()
-  const [busy, setBusy] = useState(false)
-  const leave = async () => {
-    setBusy(true)
-    try {
-      await signOut()
-      await navigate('/') // shows the login page
-    } catch {
-      toast('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง')
-      setBusy(false)
-    }
-  }
+type SectionProps = { title: string; description: string; children: ReactNode }
+
+/** The heading sits beside the card on wide screens and above it on phones. */
+function Section({ title, description, children }: SectionProps) {
   return (
-    <section className="card appear flex flex-wrap items-center justify-between gap-4 p-5">
+    <section className="grid gap-3 border-b border-line py-6 first:pt-0 last:border-b-0 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-8">
       <div>
-        <h2 className="text-lg font-semibold">บัญชี</h2>
-        <p className="text-sm text-ink-muted">ออกจากระบบเฉพาะอุปกรณ์นี้</p>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <p className="text-sm text-ink-muted">{description}</p>
       </div>
-      <Button variant="secondary" busy={busy} onClick={() => void leave()}>
-        ออกจากระบบ
-      </Button>
+      <div className="card p-4 lg:p-5">{children}</div>
     </section>
   )
 }
 
-function ThemeCard() {
-  // index.html sets the attribute before React starts.
-  const [theme, setTheme] = useState<Theme>(() =>
-    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
-  )
-  const change = (next: Theme) => {
-    document.documentElement.dataset.theme = next
-    writeStorage('rodyunai-theme', next)
-    setTheme(next)
-  }
+function AccountCard() {
+  const { role } = useSession()
+  const { busy, leave } = useSignOut()
   return (
-    <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
-      <div>
-        <h2 className="text-lg font-semibold">ธีม</h2>
-        <p className="text-sm text-ink-muted">เลือกรูปแบบการแสดงผลของแอป</p>
+    <Section title="บัญชี" description="ออกจากระบบเฉพาะอุปกรณ์นี้">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p>{role === 'owner' ? 'เข้าใช้ด้วยรหัสเจ้าของ' : 'เข้าใช้ด้วยรหัสของรถ'}</p>
+        <Button variant="secondary" busy={busy} onClick={() => void leave()}>
+          ออกจากระบบ
+        </Button>
       </div>
+    </Section>
+  )
+}
+
+function ThemeCard() {
+  return (
+    <Section title="ธีม" description="เลือกรูปแบบการแสดงผลของแอป">
       <Segmented
         label="ธีม"
         name="theme"
         className="w-full sm:w-60"
-        value={theme}
-        onChange={change}
+        value={useTheme()}
+        onChange={setTheme}
         options={[
-          { value: 'dark', label: 'มืด', icon: <Moon aria-hidden className="size-5" /> },
-          { value: 'light', label: 'สว่าง', icon: <Sun aria-hidden className="size-5" /> },
+          { value: 'dark', label: 'มืด', icon: <Moon aria-hidden className="size-4.5" /> },
+          { value: 'light', label: 'สว่าง', icon: <Sun aria-hidden className="size-4.5" /> },
         ]}
       />
-    </section>
+    </Section>
   )
 }
 
@@ -142,8 +129,7 @@ function ServerCard() {
   }
 
   return (
-    <section className="card p-5">
-      <h2 className="text-lg font-semibold">การเชื่อมต่อเซิร์ฟเวอร์</h2>
+    <Section title="การเชื่อมต่อเซิร์ฟเวอร์" description="ที่อยู่ของเซิร์ฟเวอร์ที่เก็บข้อมูลรถ">
       <form
         noValidate
         onSubmit={(event) => {
@@ -151,7 +137,7 @@ function ServerCard() {
           if (status !== 'busy') void connect()
         }}
       >
-        <label htmlFor="server-url" className="text-sm text-ink-muted">
+        <label htmlFor="server-url" className="font-semibold">
           URL ของเซิร์ฟเวอร์ RodYuNai
         </label>
         <div className="mt-2 flex flex-col gap-3 sm:flex-row">
@@ -190,6 +176,6 @@ function ServerCard() {
           {status === 'idle' && !saved && <p className="text-ink-muted">ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์</p>}
         </div>
       </form>
-    </section>
+    </Section>
   )
 }

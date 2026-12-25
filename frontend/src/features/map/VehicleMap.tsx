@@ -8,7 +8,7 @@ import { accuracyText, sourceText } from '../../shared/lib/vehicle'
 import type { VehicleItem } from '../../shared/state/vehicles'
 import type { Location } from '../../shared/types'
 import { BaseMap } from '../../shared/ui/BaseMap'
-import { Button } from '../../shared/ui/Button'
+import { Button, ICON_BUTTON } from '../../shared/ui/Button'
 import { OldDataWarning } from '../../shared/ui/states'
 import { VehicleIcon } from '../../shared/ui/VehicleIcon'
 import { centerOn } from './view'
@@ -118,19 +118,19 @@ function VehiclePopup({ item, now, onClosePopup, onNavigate }: Props & { item: L
       closeOnEscapeKey={false}
       autoClose={false}
     >
-      <div className="flex items-center gap-2">
+      <div className="mb-1 flex items-center gap-2">
         <VehicleIcon type={item.type} className="size-5 shrink-0" />
         <h3 className="flex-1 text-base font-semibold wrap-anywhere">{item.name}</h3>
-        <Button variant="ghost" className="-my-2 -mr-2 w-11 shrink-0 px-0" aria-label="ปิด" onClick={close}>
+        <Button variant="ghost" className={`-mr-2 ${ICON_BUTTON}`} aria-label="ปิด" onClick={close}>
           <X aria-hidden className="size-4" />
         </Button>
       </div>
-      <p>พบล่าสุดเมื่อ {relativeTime(latest.seenAt, now)}</p>
+      <p className="font-semibold">พบล่าสุดเมื่อ {relativeTime(latest.seenAt, now)}</p>
       <p className="text-ink-muted">{formatFull(latest.seenAt)}</p>
       <p className="text-ink-muted">{accuracyText(latest)}</p>
       <p className="text-ink-muted">{sourceText(latest)}</p>
       {isOld(latest.seenAt, now) && <OldDataWarning />}
-      <Button className="mt-2 w-full" onClick={() => onNavigate(item)}>
+      <Button className="mt-3 w-full" onClick={() => onNavigate(item)}>
         <Navigation aria-hidden className="size-4" />
         นำทาง
       </Button>

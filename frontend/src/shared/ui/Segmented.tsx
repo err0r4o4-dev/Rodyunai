@@ -12,7 +12,7 @@ type Props<T extends string> = {
 /** Radio group styled as one segmented control. Arrow keys work natively. */
 export function Segmented<T extends string>({ label, name, value, options, onChange, className = '' }: Props<T>) {
   return (
-    <fieldset className={`flex rounded-lg border border-line bg-panel ${className}`}>
+    <fieldset className={`flex gap-0.5 rounded-lg border border-line bg-canvas p-0.5 ${className}`}>
       <legend className="sr-only">{label}</legend>
       {options.map((option) => (
         <label key={option.value} className="segment">

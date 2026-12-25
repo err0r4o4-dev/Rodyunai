@@ -18,6 +18,7 @@
   --warning: #f6c453;
   --danger: #ff8095;
   --field-line: #6b7783;
+  --float: 0 8px 24px rgb(0 0 0 / 0.4);
   --pin-outline: #0d1015;
   --pin-halo: #f5f7f8;
   --tile-filter: invert(1) hue-rotate(180deg) saturate(0.5) brightness(0.9) contrast(0.88);
@@ -36,6 +37,7 @@
   --warning: #8a5a00;
   --danger: #b4233f;
   --field-line: #7b8993;
+  --float: 0 8px 24px rgb(20 32 31 / 0.14);
   --pin-outline: #14201f;
   --pin-halo: #ffffff;
   --tile-filter: none;
@@ -43,8 +45,9 @@
 
 @theme inline {
   --font-sans: 'Noto Sans Thai', system-ui, sans-serif;
-  --text-title: 1.75rem;
+  --text-title: 1.5rem;
   --text-title--line-height: 1.4;
+  --shadow-float: var(--float);
   --radius-lg: 8px;
   --radius-xl: 12px;
   --color-canvas: var(--canvas);
@@ -65,7 +68,7 @@
 
 @layer base {
   body {
-    @apply bg-canvas text-ink font-sans text-base;
+    @apply bg-canvas text-ink font-sans text-base pointer-fine:text-sm;
   }
   button,
   label,
@@ -79,8 +82,9 @@
 }
 
 @layer components {
+  /* 16px on touch screens, because iOS zooms into smaller fields. */
   .field {
-    @apply border-field-line bg-canvas text-ink min-h-11 w-full min-w-0 rounded-lg border px-3 transition-colors duration-150;
+    @apply border-field-line bg-canvas text-ink min-h-11 text-base pointer-fine:min-h-9 pointer-fine:text-sm w-full min-w-0 rounded-lg border px-3 transition-colors duration-150;
   }
   .field:hover:not(:disabled) {
     border-color: var(--accent);
@@ -94,13 +98,14 @@
   }
 
   .segment {
-    @apply text-ink flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-3 whitespace-nowrap transition-[background-color,color,scale] duration-150 ease-out;
+    @apply text-ink-muted flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-3 pointer-fine:min-h-8 whitespace-nowrap transition-[background-color,color,scale] duration-150 ease-out;
   }
   .segment:hover {
+    color: var(--ink);
     background-color: var(--color-hover);
   }
   .segment:has(:checked) {
-    @apply bg-accent text-on-accent font-semibold;
+    @apply bg-accent-soft text-ink font-semibold;
   }
   .segment:has(:focus-visible),
   .choice:has(:focus-visible) {
@@ -109,13 +114,45 @@
   }
 
   .choice {
-    @apply border-line flex min-h-11 items-center gap-2 rounded-lg border px-3 transition-[background-color,border-color,scale] duration-150 ease-out;
+    @apply border-line flex min-h-11 items-center gap-2 rounded-lg border px-3 pointer-fine:min-h-10 transition-[background-color,border-color,scale] duration-150 ease-out;
   }
   .choice:hover {
     background-color: var(--color-hover);
   }
   .choice:has(:checked) {
     @apply border-accent bg-accent-soft;
+  }
+
+  /* A card on phones, one row of a shared panel from 768px. */
+  .vehicle-card {
+    @apply border-line bg-panel rounded-xl border transition-colors duration-150 md:rounded-none md:border-0 md:border-b md:last:border-b-0;
+  }
+  @media (hover: hover) {
+    .vehicle-card:hover {
+      background-color: color-mix(in srgb, var(--panel) 96%, var(--ink));
+    }
+  }
+
+  /* Joins the dots in order of time. The first and last item end at their own dot. */
+  .timeline-item {
+    position: relative;
+  }
+  .timeline-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 13px;
+    width: 2px;
+    background-color: var(--line);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .timeline-item:first-child::before {
+    top: 1.25rem;
+  }
+  .timeline-item:last-child::before {
+    bottom: calc(100% - 1.25rem);
   }
 
   .skeleton {
@@ -130,7 +167,7 @@
   }
 
   .dialog {
-    @apply border-line bg-panel text-ink m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border;
+    @apply border-line bg-panel text-ink m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border shadow-float;
     max-height: calc(100dvh - 2rem);
     opacity: 0;
     translate: 0 12px;
@@ -166,8 +203,8 @@
   }
 
   .toast {
-    @apply border-line bg-panel pointer-events-none fixed inset-x-4 z-50 mx-auto flex w-fit items-center gap-2 rounded-xl border px-4 py-3;
     bottom: calc(5.5rem + env(safe-area-inset-bottom));
+    @apply border-line bg-panel pointer-events-none fixed inset-x-4 z-50 mx-auto flex w-fit items-center gap-2 rounded-xl border px-4 py-3 shadow-float lg:right-6 lg:bottom-6 lg:left-auto;
     opacity: 0;
     visibility: hidden;
     translate: 0 12px;
@@ -249,7 +286,7 @@
   background-color: var(--panel);
   color: var(--ink);
   border: 1px solid var(--line);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+  box-shadow: var(--float);
 }
 .leaflet-popup-content-wrapper {
   border-radius: 12px;

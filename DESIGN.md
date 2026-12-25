@@ -1,6 +1,6 @@
 # RodYuNai Design
 
-Based on `docs/prototype-desktop.png`, which covers only the dark desktop theme. Items marked **(proposed)** are not in the image and await confirmation. UI text stays in Thai exactly as written here.
+Based on `docs/prototype-desktop.png`, which covers only the dark desktop theme. The owner approved a SaaS-style layout on 2026-12-26 that keeps the teal identity, so this file differs from the image in layout and sizes. Items marked **(proposed)** are not in the image and await confirmation. UI text stays in Thai exactly as written here.
 
 ## Differences From the Prototype
 
@@ -11,6 +11,8 @@ Based on `docs/prototype-desktop.png`, which covers only the dark desktop theme.
 | Popup has no source | Show Apple Find My or Google Find Hub |
 | No refresh or return-to-vehicle button | Add both to the map |
 | List and map show different numbers of points | Counts must match, and selection is linked |
+| Large controls and vehicle cards | Compact controls with a mouse, and vehicle rows on wide screens |
+| Name only at the top of the sidebar | Logo at the top, role, theme, and sign-out at the bottom |
 | No map attribution | Always show "© OpenStreetMap contributors" |
 
 ## Colors
@@ -25,9 +27,9 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | `field-line` | `#6B7783` | `#7B8993` | Input borders |
 | `ink` | `#F5F7F8` | `#14201F` | Primary text |
 | `ink-muted` | `#A9B4BE` | `#52616B` | Secondary text |
-| `accent` | `#2ACFB4` | `#0F766E` | Primary button, focus |
+| `accent` | `#2ACFB4` | `#0F766E` | Primary button, logo, icon of the open menu item, focus |
 | `on-accent` | `#0D1015` | `#FFFFFF` | Text on primary button |
-| `accent-soft` | `#12403F` | `#D5F2EC` | Selected menu item |
+| `accent-soft` | `#12403F` | `#D5F2EC` | Selected menu item, segment, and list row |
 | `warning` | `#F6C453` | `#8A5A00` | Old data |
 | `danger` | `#FF8095` | `#B4233F` | Errors and delete |
 
@@ -40,13 +42,18 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 ## Typography and Shape
 
 - Use Noto Sans Thai with system font fallbacks.
-- Use 28px for page titles, 18px for card titles, 16px for body text, and 14px for secondary text.
+- Use 24px for page titles, 18px for section titles, and 14px for secondary text. Body text is 16px on touch screens and 14px with a mouse.
 - Use an 8px radius for buttons and inputs, and 12px for cards.
-- Make touch targets at least 44x44px.
+- Make touch targets at least 44x44px. With a mouse (`pointer: fine`), buttons, inputs, and menu items are 36px high.
+- Keep inputs at 16px on touch screens, because iOS zooms into smaller ones.
+- Use the `shadow-float` token only for what floats: dialogs, popups, toasts, and the map button group.
+- Use the filled `accent` button for the main action. Other actions use the outlined or plain style.
 
 ## Layout
 
-- **Desktop (1024px and up)**: left sidebar with the RodYuNai name and 4 menu items.
+- **Desktop (1024px and up)**: left sidebar with the logo and name, 4 menu items, and an account area at the bottom.
+- The account area shows "เจ้าของ" or "ดูอย่างเดียว", a theme button, and a sign-out button. Without a valid code, only the theme button shows. Phones have both actions in Settings.
+- Every page except the map and the code page starts with the same header: title, one line of description, the main action on the right, and a divider. Page content is centered with a maximum width.
 - **Below 1024px**: bottom navigation with 4 items. Respect the safe area and do not cover the map controls or attribution.
 - Menu order: "แผนที่", "ประวัติ", "รถของฉัน", "ตั้งค่า".
 - Dark theme is the default. Remember the user's choice.
@@ -77,6 +84,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - Show a pin for every vehicle that has a location. Show an accuracy circle with radius `accuracyM` for the selected vehicle.
 - The popup shows the vehicle name, time, accuracy, source, and a "นำทาง" button.
 - "นำทาง" opens a choice of Apple Maps or Google Maps. The destination is the last seen coordinate.
+- The panel header on desktop shows "รถของฉัน" and the number of vehicles. "รีเฟรช" and "กลับไปที่รถ" form one button group on the map.
 - "รีเฟรช" reads the API again. It does not trigger a search for the vehicle.
 - "กลับไปที่รถ" moves the map to the selected vehicle. Disable it when there is no location.
 
@@ -92,6 +100,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 
 - Select a vehicle and a range: "วันนี้", "7 วัน", or "กำหนดเอง".
 - "7 วัน" means today and the previous 6 days. "กำหนดเอง" includes both the start and end dates.
+- The vehicle and range filters share one bar. The list is a timeline with the header "จุดที่พบ" and the number of points, and date headings stay visible while scrolling.
 - Sort the list from newest to oldest. Show time, accuracy, and source, and group by date when the range is longer than 1 day.
 - Do not show street or place names.
 - The list and map points use the same data and have equal counts. Selecting one highlights the other.
@@ -100,14 +109,14 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | State | Display |
 | --- | --- |
 | Loading | Skeletons for the list and map |
-| Empty | "ไม่พบตำแหน่งในช่วงนี้", or "ยังไม่มีรถ" + "เพิ่มรถ" button |
+| Empty | "ไม่พบตำแหน่งในช่วงนี้" + "ลองเลือกช่วงเวลาอื่น", or "ยังไม่มีรถ" + "เพิ่มรถ" button |
 | Error | Shared error text. Keep the selected vehicle and range |
 | Invalid range | "วันเริ่มต้องไม่อยู่หลังวันสิ้นสุด" or "เลือกได้ครั้งละไม่เกิน 31 วัน" below the date fields |
 | Older than 24 hours | Warning at the top when the vehicle's latest point is older than 24 hours |
 
 ## 3. My Vehicles ("รถของฉัน")
 
-- Each card shows the type icon, color, name, time, and share, edit, and delete buttons with accessible names.
+- Each vehicle shows the type icon, color, name, type, time, and share, edit, and delete buttons with accessible names. Vehicles are rows of one panel from 768px and separate cards below that.
 - Someone who entered the code of a vehicle sees only that vehicle, without the add, share, edit, and delete buttons.
 - The add and edit form has name (required), type ("มอเตอร์ไซค์", "รถยนต์", "จักรยาน", "อื่นๆ"), and color.
 - Adding a vehicle on the website does not link a tag. Show "ยังไม่พบตำแหน่ง" until data arrives.
@@ -117,16 +126,17 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 
 | State | Display |
 | --- | --- |
-| Loading | Card skeletons. Disable save and delete buttons while submitting |
+| Loading | Row skeletons. Disable save and delete buttons while submitting |
 | Empty | "ยังไม่มีรถ" + "เพิ่มรถ" button |
 | Error | Shared error text. Keep form input when saving fails |
 | Success | Toast: "บันทึกแล้ว", "ลบแล้ว", or "ยกเลิกรหัสแล้ว". After copying a code, the button shows "คัดลอกแล้ว" |
 | Sharing failed | "สร้างรหัสไม่สำเร็จ ลองอีกครั้ง", "ยกเลิกรหัสไม่สำเร็จ ลองอีกครั้ง", or "คัดลอกไม่สำเร็จ เลือกรหัสแล้วคัดลอกเอง" in the dialog. When making or canceling fails, stop showing the code, because it may no longer work |
-| Older than 24 hours | Icon and warning on the card |
+| Older than 24 hours | Icon and warning on that vehicle |
 
 ## 4. Settings ("ตั้งค่า")
 
-- Theme: "มืด" or "สว่าง". Apply the change immediately.
+- On desktop, each section has its title and description on the left and its card on the right.
+- Theme: "มืด" or "สว่าง". Apply the change immediately. The sidebar button changes the same setting.
 - Server connection: a URL field and a "เชื่อมต่อ" button that checks `/api/health` before saving. After saving, load everything again from the new server.
 - "ออกจากระบบ" in the "บัญชี" card signs out this device only. Show the card only after a code was accepted.
 - This URL is the RodYuNai backend, not Macless-Haystack.
@@ -143,7 +153,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 
 ## 5. Enter a Code ("ใส่รหัส")
 
-- One card with a "รหัส" field and a "เข้าดู" button. The owner's code and the code of a vehicle use the same field.
+- One centered card with the logo, the line "เพื่อดูตำแหน่งที่พบรถล่าสุด", a "รหัส" field and a "เข้าดู" button. The owner's code and the code of a vehicle use the same field.
 - Hide the code while typing, with a "แสดงรหัส" / "ซ่อนรหัส" button in the field.
 - Below the field: "ใช้รหัสเจ้าของ หรือรหัสของรถที่ได้รับมา".
 - The menu stays visible, because Settings holds the server URL.
@@ -155,7 +165,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Wrong or canceled code | "รหัสไม่ถูกต้องหรือถูกยกเลิกแล้ว" |
 | Cookie refused | "เบราว์เซอร์ไม่บันทึกการเข้าใช้ ตรวจว่าเว็บและเซิร์ฟเวอร์ใช้ที่อยู่เดียวกัน" |
 | Other error | "เข้าใช้ไม่สำเร็จ ลองอีกครั้ง" |
-| Sign-out failed | Toast: "ออกจากระบบไม่สำเร็จ ลองอีกครั้ง". Stay signed in |
+| Sign-out failed | Toast: "ออกจากระบบไม่สำเร็จ ลองอีกครั้ง". Stay signed in. Failures use the error icon |
 
 ## Motion and Accessibility
 

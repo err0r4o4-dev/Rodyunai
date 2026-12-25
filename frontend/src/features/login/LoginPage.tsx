@@ -2,8 +2,8 @@ import { CircleAlert, Eye, EyeOff } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { StatusError } from '../../shared/api/http'
 import { CookieError, useSession } from '../../shared/state/session'
+import { BrandMark } from '../../shared/ui/Brand'
 import { Button } from '../../shared/ui/Button'
-import { PageHeader } from '../../shared/ui/PageHeader'
 
 function explain(error: unknown): string {
   if (error instanceof CookieError)
@@ -39,9 +39,14 @@ export function LoginPage() {
   }
 
   return (
-    <div className="mx-auto max-w-md p-4 lg:pt-16">
-      <div className="card appear p-5">
-        <PageHeader title="ใส่รหัส" />
+    <div className="mx-auto grid min-h-full max-w-sm content-center p-4 sm:max-w-md">
+      <div className="card appear p-6 sm:p-8">
+        <title>ใส่รหัส | RodYuNai</title>
+        <div className="mb-6 flex flex-col items-center text-center">
+          <BrandMark className="mb-4 size-12" />
+          <h1 className="text-title font-semibold">ใส่รหัส</h1>
+          <p className="text-sm text-ink-muted">เพื่อดูตำแหน่งที่พบรถล่าสุด</p>
+        </div>
         <form
           noValidate
           className="flex flex-col gap-4"
@@ -77,7 +82,7 @@ export function LoginPage() {
               />
               <Button
                 variant="ghost"
-                className="absolute inset-y-0 right-0 w-11"
+                className="absolute inset-y-0 right-0 w-11 px-0!"
                 aria-label={shown ? 'ซ่อนรหัส' : 'แสดงรหัส'}
                 disabled={busy}
                 onClick={() => setShown(!shown)}

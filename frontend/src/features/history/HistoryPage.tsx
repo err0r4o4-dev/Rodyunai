@@ -1,3 +1,4 @@
+import { MapPinOff } from 'lucide-react'
 import { useState } from 'react'
 import {
   bangkokDate,
@@ -14,7 +15,7 @@ import { useNow } from '../../shared/lib/useNow'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { Segmented } from '../../shared/ui/Segmented'
-import { ErrorNotice, LoadingLabel, NoVehicles, OldDataWarning, Skeleton } from '../../shared/ui/states'
+import { EmptyState, ErrorNotice, LoadingLabel, NoVehicles, OldDataWarning, Skeleton } from '../../shared/ui/states'
 import { HistoryList } from './HistoryList'
 import { HistoryMap } from './HistoryMap'
 import { useHistory } from './useHistory'
@@ -30,8 +31,8 @@ export default function HistoryPage() {
   useAutoRefresh(refreshQuietly)
   const vehicle = vehicles?.find((item) => item.id === selectedId)
   return (
-    <div className="flex min-h-full flex-col p-4 lg:h-full lg:p-8">
-      <PageHeader title="ประวัติ" />
+    <div className="mx-auto flex min-h-full max-w-7xl flex-col p-4 lg:h-full lg:px-8 lg:py-6">
+      <PageHeader title="ประวัติ" description="จุดที่พบรถย้อนหลัง" />
       {failed && !vehicle && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
       {!vehicles && !failed && <HistorySkeleton />}
       {vehicles && !vehicle && <NoVehicles />}
@@ -87,7 +88,7 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
       {label}
       <input
         type="date"
-        className="field mt-1 text-base"
+        className="field mt-1"
         value={custom[field]}
         max={today}
         aria-invalid={Boolean(rangeError)}
@@ -99,40 +100,42 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
 
   return (
     <>
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row">
-        <label className="sm:w-80">
-          <span className="sr-only">เลือกรถ</span>
-          <select className="field" value={vehicle.id} onChange={(event) => onSelect(event.target.value)}>
-            {vehicles.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Segmented
-          label="ช่วงเวลา"
-          name="range"
-          className="sm:ml-auto sm:w-80"
-          value={preset}
-          options={PRESETS}
-          onChange={setPreset}
-        />
-      </div>
-
-      {isCustom && (
-        <div className="appear mb-4 sm:max-w-md">
-          <div className="flex flex-col gap-3 min-[360px]:flex-row">
-            {dateField('start', 'วันเริ่มต้น')}
-            {dateField('end', 'วันสิ้นสุด')}
-          </div>
-          {rangeError && (
-            <p id="range-error" role="alert" className="mt-2 text-sm text-danger">
-              {rangeError}
-            </p>
-          )}
+      <div className="card mb-4 p-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <label className="sm:w-72">
+            <span className="sr-only">เลือกรถ</span>
+            <select className="field" value={vehicle.id} onChange={(event) => onSelect(event.target.value)}>
+              {vehicles.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Segmented
+            label="ช่วงเวลา"
+            name="range"
+            className="sm:ml-auto sm:w-80"
+            value={preset}
+            options={PRESETS}
+            onChange={setPreset}
+          />
         </div>
-      )}
+
+        {isCustom && (
+          <div className="appear mt-3 border-t border-line pt-3">
+            <div className="flex flex-col gap-3 min-[360px]:flex-row sm:max-w-md">
+              {dateField('start', 'วันเริ่มต้น')}
+              {dateField('end', 'วันสิ้นสุด')}
+            </div>
+            {rangeError && (
+              <p id="range-error" role="alert" className="mt-2 text-sm text-danger">
+                {rangeError}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
 
       {vehicle.latest && isOld(vehicle.latest.seenAt, now) && (
         <div className="card mb-4 border-warning p-3">
@@ -143,7 +146,7 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
       {(vehiclesFailed || failed) && <ErrorNotice className="mb-4" busy={loading} onRetry={onRetry} />}
       {query && !failed && !locations && <HistorySkeleton />}
       {query && locations?.length === 0 && (
-        <p className="card appear px-6 py-10 text-center text-ink-muted">ไม่พบตำแหน่งในช่วงนี้</p>
+        <EmptyState icon={MapPinOff} title="ไม่พบตำแหน่งในช่วงนี้" hint="ลองเลือกช่วงเวลาอื่น" />
       )}
       {query && locations && locations.length > 0 && (
         // The list and the map receive the same array, so their counts always match.

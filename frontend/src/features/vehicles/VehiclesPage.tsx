@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { isOld, relativeTime } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
+import { typeLabel } from '../../shared/lib/vehicle'
 import { useSession } from '../../shared/state/session'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
-import { Button } from '../../shared/ui/Button'
+import { Button, ICON_BUTTON } from '../../shared/ui/Button'
 import { PageHeader } from '../../shared/ui/PageHeader'
 import { ErrorNotice, LoadingLabel, NoVehicles, OldDataWarning, Skeleton } from '../../shared/ui/states'
-import { ColorDot, VehicleIcon } from '../../shared/ui/VehicleIcon'
+import { VehicleBadge } from '../../shared/ui/VehicleIcon'
 import { DeleteDialog } from './DeleteDialog'
 import { ShareDialog } from './ShareDialog'
 import { VehicleDialog } from './VehicleDialog'
@@ -48,43 +49,71 @@ export function VehiclesPage() {
   )
 
   return (
-    <div ref={page} className="p-4 lg:p-8">
-      <PageHeader title="รถของฉัน">{isOwner && vehicles && vehicles.length > 0 && addButton}</PageHeader>
+    <div ref={page} className="mx-auto max-w-6xl p-4 lg:px-8 lg:py-6">
+      <PageHeader
+        title="รถของฉัน"
+        description={isOwner ? 'เพิ่ม แก้ไข และแชร์รถของคุณ' : 'รถที่ดูได้ด้วยรหัสของคุณ'}
+      >
+        {isOwner && vehicles && vehicles.length > 0 && addButton}
+      </PageHeader>
       {failed && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
       {!vehicles && !failed && (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="flex flex-col gap-3">
           <LoadingLabel />
-          <Skeleton className="h-52" />
-          <Skeleton className="h-52" />
-          <Skeleton className="h-52" />
+          <Skeleton className="h-20" />
+          <Skeleton className="h-20" />
+          <Skeleton className="h-20" />
         </div>
       )}
       {vehicles?.length === 0 && <NoVehicles action={addButton} />}
       {vehicles && vehicles.length > 0 && (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="flex flex-col gap-3 md:gap-0 md:overflow-hidden md:rounded-xl md:border md:border-line">
           {vehicles.map((item) => (
-            <li key={item.id} className="card appear flex flex-col">
-              <div className="flex flex-1 flex-col items-center gap-2 p-5 text-center">
-                <VehicleIcon type={item.type} className="size-12" />
-                <h2 className="flex items-center gap-2 text-lg font-semibold wrap-anywhere">
-                  <ColorDot color={item.color} />
-                  {item.name}
-                </h2>
-                <p className="text-sm text-ink-muted">
+            <li
+              key={item.id}
+              className="vehicle-card appear md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_8.5rem] md:items-center"
+            >
+              <div className="flex items-center gap-3 px-4 pt-4 md:py-4">
+                <VehicleBadge type={item.type} color={item.color} />
+                <div className="min-w-0">
+                  <h2 className="font-semibold wrap-anywhere">{item.name}</h2>
+                  <p className="text-sm text-ink-muted">{typeLabel(item.type)}</p>
+                </div>
+              </div>
+              <div className="px-4 pt-3 pb-4 text-sm md:py-4">
+                <p className={item.latest ? '' : 'text-ink-muted'}>
                   {item.latest ? `พบล่าสุดเมื่อ ${relativeTime(item.latest.seenAt, now)}` : 'ยังไม่พบตำแหน่ง'}
                 </p>
                 {item.latest && isOld(item.latest.seenAt, now) && <OldDataWarning />}
               </div>
               {isOwner && (
-                <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
-                  <Button variant="ghost" aria-label={`แชร์ ${item.name}`} onClick={() => openShare(item)}>
-                    <Share2 aria-hidden className="size-5" />
+                <div className="flex justify-end gap-1 border-t border-line p-2 md:border-t-0 md:pr-4">
+                  <Button
+                    variant="ghost"
+                    className={ICON_BUTTON}
+                    aria-label={`แชร์ ${item.name}`}
+                    title="แชร์"
+                    onClick={() => openShare(item)}
+                  >
+                    <Share2 aria-hidden className="size-4.5" />
                   </Button>
-                  <Button variant="ghost" aria-label={`แก้ไข ${item.name}`} onClick={() => openForm(item)}>
-                    <Pencil aria-hidden className="size-5" />
+                  <Button
+                    variant="ghost"
+                    className={ICON_BUTTON}
+                    aria-label={`แก้ไข ${item.name}`}
+                    title="แก้ไข"
+                    onClick={() => openForm(item)}
+                  >
+                    <Pencil aria-hidden className="size-4.5" />
                   </Button>
-                  <Button variant="ghost" aria-label={`ลบ ${item.name}`} onClick={() => openDelete(item)}>
-                    <Trash2 aria-hidden className="size-5" />
+                  <Button
+                    variant="ghost"
+                    className={`${ICON_BUTTON} hover:text-danger!`}
+                    aria-label={`ลบ ${item.name}`}
+                    title="ลบ"
+                    onClick={() => openDelete(item)}
+                  >
+                    <Trash2 aria-hidden className="size-4.5" />
                   </Button>
                 </div>
               )}

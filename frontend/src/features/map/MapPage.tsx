@@ -6,6 +6,7 @@ import { useAutoRefresh } from '../../shared/lib/useAutoRefresh'
 import { useNow } from '../../shared/lib/useNow'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { Button } from '../../shared/ui/Button'
+import { PageHeader } from '../../shared/ui/PageHeader'
 import { ErrorNotice, LoadingLabel, NoVehicles, Skeleton } from '../../shared/ui/states'
 import { NavigateDialog } from './NavigateDialog'
 import { VehicleList } from './VehicleList'
@@ -60,7 +61,7 @@ export default function MapPage() {
         ) : (
           <>
             <LoadingLabel />
-            <div className="flex flex-col gap-3 lg:w-72">
+            <div className="flex flex-col gap-3 lg:w-76">
               <Skeleton className="h-16" />
               <Skeleton className="h-16" />
               <Skeleton className="h-16" />
@@ -74,9 +75,8 @@ export default function MapPage() {
 
   if (vehicles.length === 0) {
     return (
-      <div className="mx-auto max-w-xl p-4 lg:p-8">
-        <title>แผนที่ | RodYuNai</title>
-        <h1 className="mb-5 text-title font-semibold">แผนที่</h1>
+      <div className="mx-auto max-w-6xl p-4 lg:px-8 lg:py-6">
+        <PageHeader title="แผนที่" />
         {failed && <ErrorNotice className="mb-4" busy={loading} onRetry={() => void refresh()} />}
         <NoVehicles />
       </div>
@@ -91,12 +91,17 @@ export default function MapPage() {
         aria-labelledby="vehicle-list-title"
         className="flex max-h-[36%] shrink-0 flex-col border-t border-line bg-panel lg:max-h-none lg:w-80 lg:border-t-0 lg:border-r"
       >
-        <h2 id="vehicle-list-title" className="hidden px-4 pt-6 pb-3 text-lg font-semibold lg:block">
-          รถของฉัน
-        </h2>
+        <div className="hidden h-16 shrink-0 items-center justify-between gap-3 border-b border-line px-4 lg:flex">
+          <h2 id="vehicle-list-title" className="text-lg font-semibold">
+            รถของฉัน
+          </h2>
+          <span className="rounded-full border border-line px-2.5 text-sm text-ink-muted tabular-nums">
+            {vehicles.length} คัน
+          </span>
+        </div>
         <Button
           variant="ghost"
-          className="w-full shrink-0 justify-between! lg:hidden"
+          className="w-full shrink-0 justify-between! rounded-none! text-ink! lg:hidden"
           aria-expanded={listOpen}
           aria-controls="vehicle-list"
           onClick={() => setListOpen((open) => !open)}
@@ -109,9 +114,9 @@ export default function MapPage() {
         </Button>
         <div
           id="vehicle-list"
-          className={`min-h-0 overflow-y-auto px-3 pb-3 lg:block ${listOpen ? 'appear' : 'hidden'}`}
+          className={`min-h-0 overflow-y-auto px-2 pb-2 lg:block lg:pt-2 ${listOpen ? 'appear' : 'hidden'}`}
         >
-          {failed && <ErrorNotice className="mb-3" busy={loading} onRetry={() => void onRefresh()} />}
+          {failed && <ErrorNotice className="mb-2" busy={loading} onRetry={() => void onRefresh()} />}
           <VehicleList vehicles={vehicles} selectedId={selectedId} now={now} onSelect={onSelect} />
         </div>
       </section>
@@ -130,10 +135,11 @@ export default function MapPage() {
             setNavigateOpen(true)
           }}
         />
-        <div className="absolute right-3 bottom-8 z-10 flex flex-col gap-2 lg:flex-row">
+        <div className="absolute right-3 bottom-8 z-10 flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel shadow-float lg:flex-row lg:divide-x lg:divide-y-0">
           <Button
-            variant="secondary"
-            className="max-lg:w-11 max-lg:px-0"
+            variant="ghost"
+            // Drawn inside the button, because the group clips what is outside.
+            className="rounded-none! text-ink! -outline-offset-2! max-lg:w-11 max-lg:px-0!"
             busy={loading}
             onClick={() => void onRefresh()}
           >
@@ -146,8 +152,9 @@ export default function MapPage() {
             <span className="max-lg:sr-only">รีเฟรช</span>
           </Button>
           <Button
-            variant="secondary"
-            className="max-lg:w-11 max-lg:px-0"
+            variant="ghost"
+            // Drawn inside the button, because the group clips what is outside.
+            className="rounded-none! text-ink! -outline-offset-2! max-lg:w-11 max-lg:px-0!"
             disabled={!selected?.latest}
             onClick={() => focus(selected)}
           >
