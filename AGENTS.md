@@ -45,22 +45,30 @@ Phase rules:
 | --- | --- |
 | Frontend | React, Vite, TypeScript, Tailwind |
 | Map | React Leaflet, OpenStreetMap |
+| Frontend libraries | React Router, Lucide icons, Fontsource Noto Sans Thai |
+| Frontend checks | Vitest, Testing Library, jsdom, ESLint, typescript-eslint |
 | Backend | Go Modular Monolith |
-| Database | PostgreSQL |
+| Database | PostgreSQL 18, pgx v5 driver |
 | Runtime | Docker |
+| Hosting (approved 2026-12-26, not live) | Cloudflare static assets and Tunnel (`cloudflared`), the owner's VM at home, GitHub Actions |
 | Apple Find My | Macless-Haystack, run as a separate program |
 | Google Find Hub | GoogleFindMyTools, Phase 7 only |
 
+- Keep TypeScript below 6.1 until `typescript-eslint` supports a newer version.
 - Do not add another framework, library, or service without approval. State the reason and license when asking.
 
 ## Project Structure
 
-No application code exists yet. The planned layout is in `PLANS.md`.
+The planned layout of all parts is in `PLANS.md`.
 
 - `docs/`: reference images.
 - `.claude/skills/`: project skills.
-- `frontend/`: web app, planned for Phase 1.
-- `backend/`: API and collector, planned for Phase 3.
+- `frontend/`: web app. It reads the API. Mock data is only for tests and `?mock=` in development.
+- `backend/`: Go API and the collector.
+- `backend/migrations/`: SQL applied when the server starts. Add a new file for every schema change.
+- `compose.yaml`: API and PostgreSQL. `backend/compose.test.yaml`: throwaway database for tests.
+- `compose.prod.yaml`: API, PostgreSQL, and Macless-Haystack on the VM. `frontend/wrangler.jsonc`: the website on Cloudflare.
+- `.github/workflows/`: checks for every pull request, and the deploy after every push to `main`.
 
 ## Location and UI Wording Rules
 
@@ -108,7 +116,26 @@ Git and destructive commands:
 
 ## Quality Gates
 
-- No application code exists yet, so there are no build, lint, or test commands. Add the real commands here when they are created.
+Run these from the repo root after frontend changes. All must pass:
+
+```powershell
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run test
+npm --prefix frontend run build
+```
+
+Run these from the repo root after backend changes. All must pass, and `gofmt` must print nothing:
+
+```powershell
+docker compose -f backend/compose.test.yaml up -d --wait
+gofmt -l backend
+go -C backend vet ./...
+go -C backend test ./...
+docker compose build api
+```
+
+- `docker compose` needs `.env`. Without one, run `$env:POSTGRES_PASSWORD = 'build-only'` before `docker compose build api`, and never `up` with that value.
 - Write commands in documents and reports as PowerShell.
 - Report only results that were actually checked. Separate passed, failed, and not checked.
 - Do not change tests or disable lint rules to make checks pass.

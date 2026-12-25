@@ -1,0 +1,60 @@
+name: rodyunai
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: rodyunai
+      POSTGRES_USER: rodyunai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env and fill it in}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    # No ports: only the API can reach the database.
+    networks: [data]
+    healthcheck:
+      # The first-run setup server has no TCP listener, so this waits for the real one.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rodyunai"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: postgres://rodyunai@postgres:5432/rodyunai?sslmode=disable
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      ALLOWED_ORIGINS: http://127.0.0.1:5176,http://localhost:5176
+      # The website must use 127.0.0.1 too, or browsers do not send the session cookie.
+      PUBLIC_URL: http://127.0.0.1:8081
+      # The collector sends nothing until a tag is linked. Set it to off to stop it.
+      HAYSTACK_URL: ${HAYSTACK_URL:-http://rodyunai-haystack:6176}
+      TAG_KEYS: ${TAG_KEYS:-}
+    # There is no HTTPS yet, so only this machine may connect.
+    ports:
+      - "127.0.0.1:8081:8080"
+    networks: [data, web, haystack]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/server", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  data:
+    internal: true
+  web:
+  # Macless-Haystack runs outside this file and joins this network by hand. See README.md.
+  haystack:
+    internal: true
+
+volumes:
+  postgres_data:
