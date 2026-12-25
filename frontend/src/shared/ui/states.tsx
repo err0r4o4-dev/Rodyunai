@@ -1,4 +1,4 @@
-import { CarFront, CircleAlert, Plus, ServerOff, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { CarFront, CircleAlert, Plus, TriangleAlert, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button, buttonClass } from './Button'
@@ -60,19 +60,16 @@ type EmptyProps = {
   icon: LucideIcon
   title: string
   hint?: string
-  /** Set when the page has no other heading. */
-  heading?: boolean
   children?: ReactNode
 }
 
-export function EmptyState({ icon: Icon, title, hint, heading = false, children }: EmptyProps) {
-  const Title = heading ? 'h1' : 'p'
+export function EmptyState({ icon: Icon, title, hint, children }: EmptyProps) {
   return (
     <div className="card appear flex flex-col items-center px-6 py-12 text-center">
       <span className="mb-4 grid size-12 place-items-center rounded-xl bg-accent-soft text-ink">
         <Icon aria-hidden className="size-6" />
       </span>
-      <Title className="text-lg font-semibold">{title}</Title>
+      <p className="text-lg font-semibold">{title}</p>
       {hint && <p className="mt-1 max-w-sm text-sm text-ink-muted">{hint}</p>}
       {children && <div className="mt-5">{children}</div>}
     </div>
@@ -88,21 +85,6 @@ export function NoVehicles({ action }: { action?: ReactNode }) {
           เพิ่มรถ
         </Link>
       )}
-    </EmptyState>
-  )
-}
-
-export function NoServer() {
-  return (
-    <EmptyState
-      icon={ServerOff}
-      title="ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์"
-      hint="ใส่ URL ของเซิร์ฟเวอร์ก่อนเริ่มใช้งาน"
-      heading
-    >
-      <Link to="/settings" className={buttonClass('primary')}>
-        ไปที่ตั้งค่า
-      </Link>
     </EmptyState>
   )
 }

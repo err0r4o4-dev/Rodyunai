@@ -24,7 +24,7 @@ Google Find Hub support comes later and uses a second board.
 - **แผนที่ (Map)**: a pin for every vehicle, accuracy circle, source, and navigation button.
 - **ประวัติ (History)**: sightings from today, the last 7 days, or a custom range.
 - **รถของฉัน (My vehicles)**: add, edit, delete, and share vehicles.
-- **ตั้งค่า (Settings)**: theme, server URL, and sign-out.
+- **ตั้งค่า (Settings)**: theme and sign-out.
 
 Every page except Settings needs a code.
 
@@ -66,9 +66,9 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open <http://127.0.0.1:5176>. The first time, start the API as described below, then open Settings, enter `http://127.0.0.1:8081`, and press "เชื่อมต่อ". The browser remembers this URL. Use `127.0.0.1` for both, not `localhost`, or the browser does not keep the login.
+Start the API as described below, then open <http://127.0.0.1:5176>. The website uses the API at `http://127.0.0.1:8081` unless `VITE_API_URL` is set. Use `127.0.0.1`, not `localhost`, or the browser does not keep the login.
 
-To see the website with made-up data, add `?mock=normal` to the URL. This works only with `npm run dev`, and changes are lost when the page reloads. Other states are `empty`, `error`, `refresh-error`, `save-error`, `slow`, `viewer` (one shared vehicle), or `signed-out`. For example, <http://127.0.0.1:5176/?mock=empty>. In Settings, a server URL ending in `.invalid` shows the connection error. A URL that connects in this mode is still saved, so set the real one again afterwards.
+To see the website with made-up data, add `?mock=normal` to the URL. This works only with `npm run dev`, and changes are lost when the page reloads. Other states are `empty`, `error`, `refresh-error`, `save-error`, `slow`, `viewer` (one shared vehicle), or `signed-out`. For example, <http://127.0.0.1:5176/?mock=empty>.
 
 ### API and database
 
@@ -167,7 +167,7 @@ Prepared but not live. Do not run this before the open items of Phase 6 in [Todo
 | API, collector, Macless-Haystack, tunnel | One x86 machine | `compose.prod.yaml` |
 | Database | Neon | `backend/migrations/`, applied when the API starts |
 
-Build the website with the address of the API. People who get a code then need no setup. A server saved in Settings still wins.
+Build the website with the address of the API. Without `VITE_API_URL`, the website looks for the API on the visitor's own computer and does not work. To move the API to another address, change `connect-src` in `frontend/public/_headers` too, then build and upload again.
 
 ```powershell
 $env:VITE_API_URL = 'https://rodyunai-api.thirawat.dev'

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createHttpClient, NoServerError } from './http'
+import { createHttpClient } from './http'
 
 const BASE = 'http://server.test'
 const fetchMock = vi.fn<typeof fetch>()
@@ -17,7 +17,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('http client', () => {
-  const api = createHttpClient(() => BASE)
+  const api = createHttpClient(BASE)
 
   it('lists vehicles', async () => {
     fetchMock.mockResolvedValue(json([{ id: 'a', ...input }]))
@@ -78,18 +78,6 @@ describe('http client', () => {
     await expect(api.listVehicles()).rejects.toThrow()
   })
 
-  it('checks the given server, not the saved one', async () => {
-    fetchMock.mockResolvedValue(json({ status: 'ok', collectorLastSuccessAt: null }))
-    await api.checkHealth('http://other.test')
-    expect(request().url).toBe('http://other.test/api/health')
-    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('omit')
-  })
-
-  it.each(['<!doctype html>', '{}', 'null'])('rejects a server that is not ours: %s', async (body) => {
-    fetchMock.mockResolvedValue(new Response(body))
-    await expect(api.checkHealth(BASE)).rejects.toThrow()
-  })
-
   it('sends the session cookie, and reports when it is refused', async () => {
     const refused = vi.fn()
     const stop = api.onUnauthorized(refused)
@@ -112,20 +100,6 @@ describe('http client', () => {
     const old = api.listVehicles()
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await api.login('made-up')
-    answer(json({}, 401))
-    await expect(old).rejects.toThrow()
-    expect(refused).not.toHaveBeenCalled()
-  })
-
-  it('ignores a refusal from a server that is no longer used', async () => {
-    let server = BASE
-    const moving = createHttpClient(() => server)
-    const refused = vi.fn()
-    moving.onUnauthorized(refused)
-    let answer: (response: Response) => void = () => {}
-    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
-    const old = moving.listVehicles()
-    server = 'http://other.test'
     answer(json({}, 401))
     await expect(old).rejects.toThrow()
     expect(refused).not.toHaveBeenCalled()
@@ -167,10 +141,5 @@ describe('http client', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     await api.deleteAccessCode('a')
     expect(request()).toMatchObject({ url, method: 'DELETE' })
-  })
-
-  it('does not send a request before a server is set', async () => {
-    await expect(createHttpClient(() => null).listVehicles()).rejects.toBeInstanceOf(NoServerError)
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

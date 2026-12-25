@@ -17,7 +17,7 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
   // A new object for every session, so a late save cannot touch the data of the next one.
   const session = useRef<object | null>(null)
 
-  // Vehicles of an earlier session or server must not show up again.
+  // Vehicles of an earlier session must not show up again.
   const [loadedFor, setLoadedFor] = useState(sessionId)
   if (loadedFor !== sessionId) {
     setLoadedFor(sessionId)
@@ -68,7 +68,7 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
     [loading, load],
   )
 
-  /** Reports whether a change belongs to an earlier session. The server may be the same one. */
+  /** Reports whether a change belongs to an earlier session. If so, loads again, because the server has it. */
   const isLate = useCallback(
     (started: object | null) => {
       if (started === session.current) return false

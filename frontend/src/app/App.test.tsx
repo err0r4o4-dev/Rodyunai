@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../shared/api/client'
 import { createHttpClient, StatusError } from '../shared/api/http'
 import { createMockClient } from '../shared/api/mock'
-import { readServerUrl } from '../shared/lib/serverUrl'
 import type { Location } from '../shared/types'
 import { App } from './App'
 
@@ -259,22 +258,6 @@ describe('settings', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem('rodyunai-theme')).toBe('light')
   })
-
-  it('saves a healthy server and does not overwrite it with a bad one', async () => {
-    const { user } = open('/settings')
-    expect(screen.getByText('ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์')).toBeVisible()
-    const input = screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai')
-    await user.type(input, 'https://example.com')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    expect(await screen.findByText('เชื่อมต่อแล้ว')).toBeVisible()
-    for (const bad of ['https://down.invalid', 'not a url', 'ftp://example.com', 'http://example.com']) {
-      await user.clear(input)
-      await user.type(input, bad)
-      await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-      expect(await screen.findByText('เชื่อมต่อไม่สำเร็จ ตรวจ URL แล้วลองอีกครั้ง')).toBeVisible()
-      expect(localStorage.getItem('rodyunai-server-url')).toBe('https://example.com')
-    }
-  })
 })
 
 describe('login', () => {
@@ -316,7 +299,6 @@ describe('login', () => {
   })
 
   it('returns to the login page when the server ends the session, without old vehicles', async () => {
-    localStorage.setItem('rodyunai-server-url', 'https://home.test')
     let accepted = true
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       if (url.endsWith('/session')) return Promise.resolve(Response.json({ role: accepted ? 'owner' : null }))
@@ -329,7 +311,7 @@ describe('login', () => {
         return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
       return Promise.resolve(Response.json(null))
     })
-    const { user } = open('/', createHttpClient(readServerUrl))
+    const { user } = open('/', createHttpClient('https://home.test'))
     const refresh = await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
     accepted = false
     await user.click(refresh)
@@ -350,9 +332,10 @@ describe('login', () => {
     expect(await screen.findByRole('heading', { name: 'ใส่รหัส' })).toBeVisible()
   })
 
-  it('keeps Settings open before login, without the sign-out button', async () => {
+  it('keeps Settings open before login, with only the theme', async () => {
     open('/settings', createMockClient('signed-out', 0))
-    expect(await screen.findByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai')).toBeVisible()
+    expect(await screen.findByRole('radio', { name: 'สว่าง' })).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('button', { name: 'ออกจากระบบ' })).toBeNull()
   })
 })
@@ -475,98 +458,73 @@ describe('codes of vehicles', () => {
   })
 })
 
-describe('server connection', () => {
-  afterEach(() => vi.unstubAllGlobals())
+describe('change of session', () => {
+  /** Another tab enters another code, which this tab notices when it is shown again. */
+  function openWithOtherTab(overrides: Partial<ApiClient>) {
+    const getRole = vi.fn<ApiClient['getRole']>().mockResolvedValue('owner')
+    const enterOtherCode = async () => {
+      getRole.mockResolvedValue('viewer')
+      await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    }
+    return { ...open('/vehicles', { ...overrides, getRole }), enterOtherCode }
+  }
 
-  it.each(['/', '/history', '/vehicles'])('%s asks for a server before one is set', async (path) => {
-    open(path, createHttpClient(readServerUrl))
-    expect(await screen.findByText('ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์', {}, LONG)).toBeVisible()
-    expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
-    expect(screen.getByRole('link', { name: 'ไปที่ตั้งค่า' })).toHaveAttribute('href', '/settings')
-  })
-
-  it('loads vehicles from a newly connected server', async () => {
-    vi.stubGlobal('fetch', (url: string) => {
-      if (url === 'https://home.test/api/health') return Promise.resolve(Response.json({ status: 'ok' }))
-      if (url === 'https://home.test/api/session')
-        return Promise.resolve(Response.json({ role: 'owner' }))
-      if (url === 'https://home.test/api/vehicles')
-        return Promise.resolve(Response.json([{ id: 'a', name: 'รถบ้าน', type: 'car', color: '#2ACFB4' }]))
-      return Promise.resolve(Response.json(null))
-    })
-    const { user } = open('/settings', createHttpClient(readServerUrl))
-    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://home.test')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    expect(await screen.findByText('เชื่อมต่อแล้ว')).toBeVisible()
-    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
-    expect(await screen.findByRole('heading', { name: 'รถบ้าน' })).toBeVisible()
-  })
-
-  it('drops a save that finishes after the server changed', async () => {
-    const good = createMockClient('normal', 0)
+  it('drops a save that finishes in the next session', async () => {
     let finish: () => void = () => {}
     const createVehicle: ApiClient['createVehicle'] = (input) =>
       new Promise((resolve) => (finish = () => resolve({ ...input, id: 'late' })))
-    const { user } = open('/vehicles', { ...good, createVehicle })
+    const { user, enterOtherCode } = openWithOtherTab({ createVehicle })
     await user.click(await screen.findByRole('button', { name: 'เพิ่มรถ' }))
-    await user.type(screen.getByLabelText('ชื่อรถ'), 'รถจากเซิร์ฟเวอร์เก่า')
+    await user.type(screen.getByLabelText('ชื่อรถ'), 'รถจากรหัสเดิม')
     await user.click(screen.getByRole('button', { name: 'บันทึก' }))
-    // jsdom does not block the page behind a dialog.
-    await user.click(screen.getByRole('link', { name: 'ตั้งค่า', hidden: true }))
-    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    await screen.findByText('เชื่อมต่อแล้ว')
+    await enterOtherCode()
     await act(async () => finish())
-    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
     expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
-    expect(screen.queryByText('รถจากเซิร์ฟเวอร์เก่า')).toBeNull()
+    expect(screen.queryByText('รถจากรหัสเดิม')).toBeNull()
   })
 
-  it('loads again when a delete finishes after reconnecting', async () => {
+  it('loads again when a delete finishes in the next session', async () => {
     const good = createMockClient('normal', 0)
     let finish: () => void = () => {}
     const deleteVehicle: ApiClient['deleteVehicle'] = (id) =>
       new Promise((resolve) => (finish = () => resolve(good.deleteVehicle(id))))
-    const { user } = open('/vehicles', { ...good, deleteVehicle })
+    const { user, enterOtherCode } = openWithOtherTab({ ...good, deleteVehicle })
     await user.click(await screen.findByRole('button', { name: 'ลบ รถยนต์' }))
     await user.click(within(screen.getByRole('dialog', { name: 'ลบ รถยนต์?' })).getByRole('button', { name: 'ลบ' }))
-    await user.click(screen.getByRole('link', { name: 'ตั้งค่า', hidden: true }))
-    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    await screen.findByText('เชื่อมต่อแล้ว')
-    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    await enterOtherCode()
     expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
     await act(async () => finish())
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull())
     expect(screen.getByRole('heading', { name: 'จักรยาน' })).toBeVisible()
   })
 
-  it('does not lose a login that finishes after reconnecting', async () => {
-    const good = createMockClient('signed-out', 0)
-    let finish: () => void = () => {}
-    const login: ApiClient['login'] = (password) =>
-      new Promise((resolve) => (finish = () => resolve(good.login(password))))
-    const { user } = open('/vehicles', { ...good, login })
+  it('does not lose a login that finishes after a late sign-out', async () => {
+    const good = createMockClient('normal', 0)
+    const signOuts: (() => void)[] = []
+    const logout: ApiClient['logout'] = () =>
+      new Promise((resolve) => signOuts.push(() => resolve(good.logout())))
+    let finishLogin: () => void = () => {}
+    const login: ApiClient['login'] = (code) =>
+      new Promise((resolve) => (finishLogin = () => resolve(good.login(code))))
+    const { user } = open('/settings', { ...good, logout, login })
+    // Desktop shows two buttons for this: in the page and in the sidebar.
+    await user.click(await screen.findByRole('button', { name: 'ออกจากระบบ' }))
+    await user.click(screen.getByRole('button', { name: 'ออกจากระบบบนอุปกรณ์นี้' }))
+    expect(signOuts).toHaveLength(2)
+    await act(async () => signOuts[0]!())
     await user.type(await screen.findByLabelText('รหัส'), 'made-up-code{Enter}')
-    await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
-    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    await screen.findByText('เชื่อมต่อแล้ว')
-    await act(async () => finish())
-    expect(await screen.findByRole('button', { name: 'ออกจากระบบ' })).toBeVisible()
+    await act(async () => signOuts[1]!())
+    await act(async () => finishLogin())
+    expect(await screen.findByRole('button', { name: 'ออกจากระบบบนอุปกรณ์นี้' })).toBeVisible()
   })
 
-  it('does not keep vehicles of the old server when the new one fails to load', async () => {
+  it('does not keep vehicles of the last session when the next one fails to load', async () => {
     const good = createMockClient('normal', 0)
     const listVehicles = vi.fn(good.listVehicles)
-    const { user } = open('/vehicles', { listVehicles })
+    const { enterOtherCode } = openWithOtherTab({ listVehicles })
     await screen.findByRole('heading', { name: 'รถยนต์' })
     listVehicles.mockRejectedValue(new Error('down'))
-    await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
-    await user.type(screen.getByLabelText('URL ของเซิร์ฟเวอร์ RodYuNai'), 'https://example.com')
-    await user.click(screen.getByRole('button', { name: 'เชื่อมต่อ' }))
-    await screen.findByText('เชื่อมต่อแล้ว')
-    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    await enterOtherCode()
     expect(await screen.findByText('โหลดข้อมูลไม่สำเร็จ')).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull()
   })
