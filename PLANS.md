@@ -171,6 +171,122 @@ migration `0002` เพิ่มตาราง `sessions` (`token_hash`, `creat
 - รหัสไม่อยู่ใน log, URL หรือ database
 - ผู้ตรวจอิสระที่เจ้าของอนุญาตตรวจแล้ว
 
+## Deploy (ร่าง รอเจ้าของอนุมัติ)
+
+ร่างเมื่อ 2026-12-25 เจ้าของเลือก Cloudflare + Neon + Oracle ฟรี ยังไม่ได้เขียนโค้ด สมัครบริการ หรือ deploy และยังไม่ได้ลองบนเครื่องจริง
+
+```text
+เบราว์เซอร์
+  ├─ https://rodyunai.thirawat.dev      → Cloudflare: ไฟล์เว็บ (React)
+  └─ https://rodyunai-api.thirawat.dev  → Cloudflare Tunnel
+                                            → Oracle VM: cloudflared → API + collector → Macless-Haystack → Apple
+                                                                         └→ Neon: PostgreSQL 18
+```
+
+| ส่วน | ที่อยู่ | ข้อมูลลับที่เก็บ |
+| --- | --- | --- |
+| ไฟล์เว็บ | Cloudflare Workers static assets (ไม่มีโค้ด Worker) | ไม่มี |
+| API, collector, Macless-Haystack, `cloudflared` | Oracle Always Free `VM.Standard.E2.1.Micro` (x86, RAM 1 GB) | `TAG_KEYS`, รหัสผ่าน database, tunnel token, login Apple |
+| Database | Neon Free ที่ Singapore | ตำแหน่งจริง และ hash ของรหัส |
+
+ทางเลือกที่ไม่ใช้:
+
+- **Cloudflare อย่างเดียว:** รัน Macless-Haystack ในแผนฟรีไม่ได้
+- **API บน Vercel:** ดูประวัติได้แม้ Oracle ดับ แต่ต้องแยก collector ออกจาก API และ Go ของ Vercel ยังเป็น Beta
+- **VPS เสียเงิน:** ราว 265 บาท/เดือน เป็นทางสำรองถ้า Oracle ใช้ไม่ได้
+
+### เว็บและ API
+
+- ใช้คนละชื่อ host แต่อยู่ใต้ `thirawat.dev` เดียวกัน จึงใช้ cookie `SameSite=Lax` และ `ALLOWED_ORIGINS` ที่มีอยู่ได้ ไม่ต้องแก้ API contract
+- `PUBLIC_URL` เป็น `https://rodyunai-api.thirawat.dev` และ `ALLOWED_ORIGINS` เป็น `https://rodyunai.thirawat.dev` เท่านั้น
+- `thirawat.dev` ต้องใช้ DNS ของ Cloudflare จึงจะผูก Tunnel ได้ ถ้าต้องย้าย ให้คัดลอก DNS record เดิมให้ครบและตรวจก่อนเปลี่ยน nameserver ไม่เช่นนั้นเว็บอื่นใต้ domain นี้อาจล่ม
+- Cloudflare ถอด HTTPS ก่อนส่งต่อ จึงมองเห็นรหัสและตำแหน่งที่ผ่านได้ในทางเทคนิค เจ้าของต้องรับข้อนี้
+
+### Oracle
+
+- ไม่เปิด port 80, 443, 8080, 5432 และ 6176 `cloudflared` เชื่อมออกไปเอง เปิดเฉพาะ SSH ด้วย key และจำกัด IP ถ้าทำได้
+- `cloudflared` อยู่ใน network ที่ถึง API เท่านั้น ไม่ถึง Macless-Haystack ส่วน Macless-Haystack ไม่ถึงข้อมูลโดยไม่มีรหัส
+- ล็อก version ของทุก image และให้ container เปิดเองหลัง reboot
+- `.env` เป็นของผู้ใช้ที่รัน Docker Compose และตั้งสิทธิ์ `600`
+- build image บนคอมหรือ CI แล้วส่งขึ้นไป ไม่ build บนเครื่อง RAM 1 GB
+- ใช้เฉพาะทรัพยากร Always Free และตรวจหน้าค่าใช้จ่ายหลังสร้าง
+- Oracle อาจเรียกเครื่องคืนเมื่อ CPU และ network ต่ำกว่า 20% ตลอด 7 วัน ระบบนี้น่าจะเข้าเกณฑ์ จึงต้องสร้างเครื่องใหม่จากเอกสารได้ และไม่สร้างโหลดหลอกเพื่อเลี่ยง
+- เมื่อเครื่องดับ หน้าเว็บเปิดได้แต่ใส่รหัสและดูข้อมูลไม่ได้ ถ้าแก้ภายใน 7 วัน collector มีโอกาสดึงรายงานที่ขาดได้ ข้อนี้ยังไม่ได้ทดสอบ
+
+### Neon
+
+- ใช้ direct URL และ `sslmode=verify-full` รหัสผ่านอยู่ใน `DATABASE_PASSWORD` แยกจาก URL
+- จำกัด compute สูงสุดไว้ที่ค่าต่ำสุด แผนฟรีให้ 100 CU-hours/เดือน, พื้นที่ 1 GB และพักเมื่อว่าง 5 นาที
+- ประเมินที่ 0.25 CU: collector ทุก 15 นาทีใช้ราว 60 CU-hours/เดือน ส่วนที่เหลือพอให้เปิดหน้าเว็บค้างได้ราว 8 ชั่วโมงต่อวัน ต้องวัดจริงในสัปดาห์แรก
+- health check ของ container ตอนนี้เรียก database ทุก 10 วินาที จะทำให้ Neon ไม่ได้พักและใช้ราว 180 CU-hours จึงต้องแก้ก่อน deploy
+- เกินโควตาแล้ว database หยุดจนขึ้นรอบใหม่ คนนอกที่เรียก `/api/health` หรือ `/api/login` ถี่ๆ ก็ทำให้โควตาหมดได้ จึงต้องจำกัดจำนวนคำขอที่ Cloudflare
+
+### โค้ดที่ต้องแก้
+
+1. health check ของ container ตรวจแค่ว่า API รับ connection ได้ ส่วน `/api/health` คงเดิม
+2. ใส่ใบรับรอง CA ใน image ของ API เพราะ image แบบ `scratch` ไม่มี จึงตรวจตัวตนของ Neon ไม่ได้
+3. เว็บใช้ `VITE_API_URL` ตอน build เป็น server เริ่มต้น เพื่อให้คนที่ได้รหัสไม่ต้องตั้งค่าเอง หน้าตั้งค่ายังเปลี่ยนได้
+4. จำกัด 20 session ต่อรหัส เกินแล้วลบตัวเก่าสุด
+5. เพิ่ม `compose.prod.yaml` สำหรับ API, Macless-Haystack และ `cloudflared` โดยไม่มี PostgreSQL ไฟล์ `compose.yaml` ในเครื่องใช้ได้เหมือนเดิม
+6. เพิ่มไฟล์ตั้งค่าเว็บสำหรับ Cloudflare รวม SPA fallback และ security header โดยไม่ปิด Referer ที่ OpenStreetMap ต้องใช้
+
+ไม่เปลี่ยน API contract และ schema ของ database
+
+### ขั้นตอนขึ้นครั้งแรก
+
+1. เจ้าของอนุมัติแบบนี้ แล้วทำโค้ด test และให้ผู้ตรวจอิสระที่เจ้าของอนุญาตตรวจ
+2. เจ้าของสมัคร Oracle และ Neon, ตั้ง DNS และสร้าง Tunnel เอง เลือก region ของ Oracle ให้ดี เพราะเครื่องฟรีสร้างได้เฉพาะ home region
+3. เตรียมเครื่องและทดสอบด้วยข้อมูลสมมติก่อน
+4. ปิด collector ที่บ้าน แล้ว backup database ห้ามให้ collector สองที่ทำงานพร้อมกัน
+5. กู้ข้อมูลลง Neon แล้วเทียบจำนวนรถ แท็ก และตำแหน่ง
+6. เจ้าของใส่ `.env` และลงทะเบียน Apple บนเครื่อง Oracle เอง
+7. เปิดระบบ สร้างรหัสเจ้าของใหม่ แล้วทดสอบ
+
+ย้อนกลับ: ปิดระบบบน Oracle แล้วเปิดชุดที่บ้านซึ่งเก็บไว้ครบ ถ้ามีข้อมูลใหม่ใน Neon ให้ backup กลับมาก่อน
+
+### ขั้นตอนอัปเดต
+
+ปรับจาก workflow ที่เจ้าของเสนอ การสร้าง branch, PR และ merge ทำเมื่อเจ้าของสั่ง
+
+```text
+feature/* หรือ fix/* → PR → CI: frontend, backend, migration, build image
+  → develop → PR → main
+  → backup Neon → อัปเดต API บน Oracle → deploy เว็บ → smoke test
+```
+
+- API รัน migration เองตอนเปิด จึงต้อง backup ก่อนอัปเดตทุกครั้ง
+- ช่วงแรกสั่ง deploy ด้วยมือ และไม่เก็บ key ของแท็กหรือ SSH key ใน CI
+- smoke test: ใส่รหัสเจ้าของ, ใส่รหัสของรถ, แผนที่, ประวัติ และ log ของ collector
+
+### Backup
+
+- Neon ฟรีย้อนข้อมูลได้แค่ 6 ชั่วโมง จึงต้องใช้ `pg_dump` เก็บนอก Oracle และ Neon สัปดาห์ละครั้งและก่อนอัปเดต ไฟล์มีตำแหน่งจริง ห้ามอยู่ใน repo
+- เก็บ `TAG_KEYS` ใน password manager ส่วน login Apple ให้ลงทะเบียนใหม่เมื่อเครื่องหาย
+
+### เกณฑ์ว่าเสร็จ
+
+- ทุกข้อของ Phase 6 ด้านล่างผ่าน และจากภายนอกเข้าได้เฉพาะเว็บกับ API ผ่าน HTTPS
+- collector บน Oracle ดึงสำเร็จต่อเนื่อง 24 ชั่วโมง
+- reboot แล้วระบบกลับมาเอง
+- กู้ backup ลง database เปล่าได้ครบ
+- ทดสอบบน iOS, Android และ desktop
+- ดูการใช้ CU-hours ครบ 7 วันแล้วคาดว่าไม่เกินโควตา
+
+### ต้องให้เจ้าของตอบ
+
+- `thirawat.dev` ใช้ DNS ของ Cloudflare อยู่แล้วหรือไม่
+- รับได้หรือไม่ว่า key ของแท็กกับ login Apple จะอยู่บน Oracle, ตำแหน่งจริงอยู่บน Neon และข้อมูลผ่าน Cloudflare
+- เห็นด้วยกับการจำกัด 20 session ต่อรหัสหรือไม่
+- อนุมัติบริการ Cloudflare, Neon และ Oracle รวมถึงโปรแกรม `cloudflared` (Apache-2.0) หรือไม่
+
+### ยังไม่ยืนยัน
+
+- Oracle ต้องใช้บัตรตอนสมัครหรือไม่ และ region ที่เลือกมีเครื่องฟรีว่างหรือไม่
+- Apple จะให้ยืนยันตัวตนใหม่เมื่อใช้ IP ของ Oracle หรือไม่
+- RAM 1 GB พอระหว่างลงทะเบียนและดึงข้อมูลหรือไม่ (วัดเฉพาะตอนไม่มีงานได้ราว 95 MB)
+
+ข้อมูลโควตาอ่านเมื่อ 2026-12-25 จาก [Oracle](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm), [Neon](https://neon.com/docs/introduction/plans) และ [Cloudflare Containers](https://developers.cloudflare.com/containers/pricing/)
+
 ## Contract ของ Macless-Haystack (ร่าง)
 
 ร่างเมื่อ 2026-12-24 จาก commit `82e2089` ใช้ใน Phase 4 ถ้า commit เปลี่ยนต้องอ่าน source ใหม่ ตรวจแล้วด้วยการเรียก endpoint จริงโดยใช้ id สุ่ม และถอดรหัสรายงานสังเคราะห์ใน Go เทียบกับโค้ดต้นทาง **ยังไม่ได้ตรวจกับรายงานจริงจาก Apple**
@@ -351,4 +467,4 @@ migration `0002` เพิ่มตาราง `sessions` (`token_hash`, `creat
 | D6 | เก็บประวัตินานเท่าไร และเลือกช่วงได้ยาวสุดเท่าไร | **ตัดสินใจแล้ว (2026-12-23):** เก็บ 90 วัน เลือกได้ครั้งละไม่เกิน 31 วัน | Phase 3 |
 | D7 | collector ดึงข้อมูลถี่แค่ไหน | **ตัดสินใจแล้ว (2026-12-24):** ทุก 15 นาที | Phase 4 |
 | D9 | วิธีคำนวณ P-224 ใน Go เพราะ `crypto/ecdh` ไม่รองรับ | **ตัดสินใจแล้ว (2026-12-24):** ใช้ `crypto/elliptic` ใน standard library: ไม่เพิ่ม dependency และทดสอบแล้วว่าใช้ได้ แต่ `ScalarMult` ถูกประกาศเป็น deprecated | Phase 4 |
-| D8 | วิธี login และที่ deploy | **ตัดสินใจแล้วบางส่วน (2026-12-25):** เดิมเลือกรหัสผ่านและ Google แล้วเปลี่ยนในวันเดียวกันเป็นรหัสช่องเดียว (รหัสเจ้าของและรหัสของรถ) ส่วนที่ deploy ยังไม่ตัดสินใจ และยังไม่เริ่ม deploy | ก่อน deploy |
+| D8 | วิธี login และที่ deploy | **ตัดสินใจแล้วบางส่วน (2026-12-25):** เดิมเลือกรหัสผ่านและ Google แล้วเปลี่ยนในวันเดียวกันเป็นรหัสช่องเดียว (รหัสเจ้าของและรหัสของรถ) ส่วนที่ deploy เลือก Cloudflare + Neon + Oracle ฟรี ตามหัวข้อ "Deploy" ซึ่งยังรออนุมัติแบบ และยังไม่เริ่ม deploy | ก่อน deploy |
