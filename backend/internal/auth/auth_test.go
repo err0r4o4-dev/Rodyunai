@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"rodyunai/backend/internal/platform/apperr"
 	"rodyunai/backend/internal/platform/database/dbtest"
@@ -326,4 +327,84 @@ func TestSessionRole(t *testing.T) {
 			t.Errorf("session = %d %s, want %s", w.Code, w.Body, want)
 		}
 	}
+}
+
+func TestACodeKeepsItsNewestSessions(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	_, code := s.vehicle("a")
+	_, codeB := s.vehicle("b")
+	other := s.enter(codeB)
+
+	first, second := s.enter(code), s.enter(code)
+	for range maxSessions - 2 {
+		s.enter(code)
+	}
+	if s.sees(first) == "" {
+		t.Fatal("a session ended before the limit")
+	}
+	newest := s.enter(code)
+	if s.sees(first) != "" {
+		t.Error("the oldest session still works above the limit")
+	}
+	if s.sees(second) == "" || s.sees(newest) == "" || s.sees(other) == "" {
+		t.Error("the limit ended a session it should keep")
+	}
+}
+
+func TestSessionLimitWithManyLoginsAtOnce(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	code := s.ownerCode()
+	var wg sync.WaitGroup
+	for range 2 * maxSessions {
+		wg.Go(func() {
+			if w := s.login(code); w.Code != 204 {
+				t.Errorf("login = %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	wg.Wait()
+	var sessions int
+	if err := s.service.pool.QueryRow(context.Background(), `SELECT count(*) FROM sessions`).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != maxSessions {
+		t.Errorf("sessions = %d, want %d", sessions, maxSessions)
+	}
+}
+
+// Logins with one code wait for each other. They must not use up every connection.
+func TestManyLoginsLeaveRoomForOthers(t *testing.T) {
+	s := newSite(t, "http://127.0.0.1:8081")
+	ctx := context.Background()
+	owner := s.enter(s.ownerCode())
+	_, code := s.vehicle("a")
+
+	// Hold the row of the code, so that every login with it has to wait.
+	tx, err := s.service.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM access_codes FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 * s.service.pool.Config().MaxConns {
+		wg.Go(func() { s.login(code) })
+	}
+	time.Sleep(300 * time.Millisecond) // until the logins wait
+
+	done := make(chan string, 1)
+	go func() { done <- s.sees(owner) }()
+	select {
+	case got := <-done:
+		if got != "owner" {
+			t.Errorf("the owner is %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the owner waits for logins with another code")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Error(err)
+	}
+	wg.Wait()
 }

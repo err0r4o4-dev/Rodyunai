@@ -33,7 +33,8 @@ backend/
   internal/collector/  ดึง ถอดรหัส บันทึก
   internal/platform/   config, database, http, error กลาง
   migrations/
-compose.yaml           API และ PostgreSQL
+compose.yaml           API และ PostgreSQL ในเครื่อง
+compose.prod.yaml      API, Macless-Haystack และ cloudflared บนเครื่องเช่า
 ```
 
 Frontend เป็น Hybrid Feature-Based: โค้ดเฉพาะหน้าอยู่ใน `features/` ของที่ใช้ร่วมกันอยู่ใน `shared/` และ feature ห้าม import กันเอง
@@ -122,7 +123,7 @@ type Location = {
 - รหัสเจ้าของมี 1 รหัส สร้างด้วยคำสั่ง `new-owner-code` บน server ซึ่งแสดงบนจอเท่านั้น ไม่ลง log
 - รถหนึ่งคันมีได้ 1 รหัส ใช้ได้หลายคน เจ้าของสร้างบนเว็บ
 - สร้างใหม่ ยกเลิก หรือลบรถ ทำให้ทุกเครื่องที่ใช้รหัสเดิมหลุดทันที ไม่กระทบรหัสอื่น
-- ใส่รหัสที่ถูกแต่ละครั้งเพิ่ม session 1 แถวโดยไม่จำกัดจำนวน คนที่มีรหัสจึงทำให้ database โตได้ ต้องตัดสินใจก่อน deploy
+- แต่ละรหัสเก็บ session ที่ใหม่สุด 20 ตัว เกินแล้วตัวเก่าสุดหลุด คนที่มีรหัสจึงทำให้ database โตไม่ได้
 - ไม่มีการพักเมื่อใส่ผิด เพราะรหัสสุ่มยาวเกินกว่าจะเดาได้ จึงไม่มีใครทำให้เจ้าของเข้าไม่ได้
 
 ### Session
@@ -171,9 +172,9 @@ migration `0002` เพิ่มตาราง `sessions` (`token_hash`, `creat
 - รหัสไม่อยู่ใน log, URL หรือ database
 - ผู้ตรวจอิสระที่เจ้าของอนุญาตตรวจแล้ว
 
-## Deploy (ร่าง รอเจ้าของอนุมัติ)
+## Deploy (เจ้าของอนุมัติแบบเมื่อ 2026-12-25)
 
-ร่างเมื่อ 2026-12-25 เจ้าของเลือก Cloudflare + Neon + Oracle ฟรี ยังไม่ได้เขียนโค้ด สมัครบริการ หรือ deploy และยังไม่ได้ลองบนเครื่องจริง
+เจ้าของเลือก Cloudflare + Neon + Oracle ฟรี โค้ดเสร็จและทดสอบในเครื่องแล้ว แต่ยังไม่ได้สมัครบริการ ยังไม่ได้ deploy และยังไม่ได้ลองกับบริการจริง
 
 ```text
 เบราว์เซอร์
@@ -218,17 +219,19 @@ migration `0002` เพิ่มตาราง `sessions` (`token_hash`, `creat
 - ใช้ direct URL และ `sslmode=verify-full` รหัสผ่านอยู่ใน `DATABASE_PASSWORD` แยกจาก URL
 - จำกัด compute สูงสุดไว้ที่ค่าต่ำสุด แผนฟรีให้ 100 CU-hours/เดือน, พื้นที่ 1 GB และพักเมื่อว่าง 5 นาที
 - ประเมินที่ 0.25 CU: collector ทุก 15 นาทีใช้ราว 60 CU-hours/เดือน ส่วนที่เหลือพอให้เปิดหน้าเว็บค้างได้ราว 8 ชั่วโมงต่อวัน ต้องวัดจริงในสัปดาห์แรก
-- health check ของ container ตอนนี้เรียก database ทุก 10 วินาที จะทำให้ Neon ไม่ได้พักและใช้ราว 180 CU-hours จึงต้องแก้ก่อน deploy
-- เกินโควตาแล้ว database หยุดจนขึ้นรอบใหม่ คนนอกที่เรียก `/api/health` หรือ `/api/login` ถี่ๆ ก็ทำให้โควตาหมดได้ จึงต้องจำกัดจำนวนคำขอที่ Cloudflare
+- health check ของ container ต้องไม่เรียก database ไม่เช่นนั้น Neon ไม่ได้พักและใช้ราว 180 CU-hours
+- เกินโควตาแล้ว database หยุดจนขึ้นรอบใหม่ และถ้านานเกิน 7 วัน ตำแหน่งช่วงนั้นอาจหายถาวร
+- **ความเสี่ยงที่ปิดไม่หมด:** คนนอกปลุก database ได้โดยไม่มีรหัส ผ่าน `/api/health`, `/api/login` หรือ cookie ปลอม แค่ 1 คำขอทุก 4 นาทีก็ทำให้ Neon ไม่ได้พัก และโควตาหมดในราว 17 วัน การจำกัดคำขอที่ Cloudflare ครอบทั้ง `/api/` กันได้เฉพาะการยิงรัว ให้ดูการใช้ CU-hours ทุกสัปดาห์ ถ้าจะหมดให้ย้ายกลับบ้านหรือจ่ายเงิน Neon
+- โปรแกรมเฝ้าเว็บจากภายนอกให้เรียก `/api/session` ห้ามเรียก `/api/health`
 
-### โค้ดที่ต้องแก้
+### โค้ดที่แก้ (เสร็จเมื่อ 2026-12-25)
 
-1. health check ของ container ตรวจแค่ว่า API รับ connection ได้ ส่วน `/api/health` คงเดิม
+1. health check ของ container เรียก `/api/session` แบบไม่มี cookie ซึ่งไม่แตะ database ส่วน `/api/health` คงเดิม
 2. ใส่ใบรับรอง CA ใน image ของ API เพราะ image แบบ `scratch` ไม่มี จึงตรวจตัวตนของ Neon ไม่ได้
 3. เว็บใช้ `VITE_API_URL` ตอน build เป็น server เริ่มต้น เพื่อให้คนที่ได้รหัสไม่ต้องตั้งค่าเอง หน้าตั้งค่ายังเปลี่ยนได้
 4. จำกัด 20 session ต่อรหัส เกินแล้วลบตัวเก่าสุด
 5. เพิ่ม `compose.prod.yaml` สำหรับ API, Macless-Haystack และ `cloudflared` โดยไม่มี PostgreSQL ไฟล์ `compose.yaml` ในเครื่องใช้ได้เหมือนเดิม
-6. เพิ่มไฟล์ตั้งค่าเว็บสำหรับ Cloudflare รวม SPA fallback และ security header โดยไม่ปิด Referer ที่ OpenStreetMap ต้องใช้
+6. เพิ่มไฟล์ตั้งค่าเว็บสำหรับ Cloudflare รวม SPA fallback และ security header โดยไม่ปิด Referer ที่ OpenStreetMap ต้องใช้ และย้าย script ของธีมจาก `index.html` ไป `theme.js` เพราะ header บล็อก inline script
 
 ไม่เปลี่ยน API contract และ schema ของ database
 
@@ -274,15 +277,16 @@ feature/* หรือ fix/* → PR → CI: frontend, backend, migration, build 
 
 ### ต้องให้เจ้าของตอบ
 
+- รับความเสี่ยงที่คนนอกทำให้โควตา Neon หมดได้หรือไม่ ถ้าไม่รับ ต้องออกแบบให้ API ตรวจรหัสและ session ใน memory ก่อน
 - `thirawat.dev` ใช้ DNS ของ Cloudflare อยู่แล้วหรือไม่
 - รับได้หรือไม่ว่า key ของแท็กกับ login Apple จะอยู่บน Oracle, ตำแหน่งจริงอยู่บน Neon และข้อมูลผ่าน Cloudflare
-- เห็นด้วยกับการจำกัด 20 session ต่อรหัสหรือไม่
-- อนุมัติบริการ Cloudflare, Neon และ Oracle รวมถึงโปรแกรม `cloudflared` (Apache-2.0) หรือไม่
+- อนุญาตให้ใช้ `wrangler` (MIT หรือ Apache-2.0) ส่งไฟล์เว็บขึ้น Cloudflare หรือไม่
 
 ### ยังไม่ยืนยัน
 
 - Oracle ต้องใช้บัตรตอนสมัครหรือไม่ และ region ที่เลือกมีเครื่องฟรีว่างหรือไม่
 - Apple จะให้ยืนยันตัวตนใหม่เมื่อใช้ IP ของ Oracle หรือไม่
+- คำขอแรกหลัง Neon พักสำเร็จในครั้งเดียวหรือไม่ ต้องลองหลังทิ้งว่างเกิน 5 นาที
 - RAM 1 GB พอระหว่างลงทะเบียนและดึงข้อมูลหรือไม่ (วัดเฉพาะตอนไม่มีงานได้ราว 95 MB)
 
 ข้อมูลโควตาอ่านเมื่อ 2026-12-25 จาก [Oracle](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm), [Neon](https://neon.com/docs/introduction/plans) และ [Cloudflare Containers](https://developers.cloudflare.com/containers/pricing/)
@@ -467,4 +471,4 @@ feature/* หรือ fix/* → PR → CI: frontend, backend, migration, build 
 | D6 | เก็บประวัตินานเท่าไร และเลือกช่วงได้ยาวสุดเท่าไร | **ตัดสินใจแล้ว (2026-12-23):** เก็บ 90 วัน เลือกได้ครั้งละไม่เกิน 31 วัน | Phase 3 |
 | D7 | collector ดึงข้อมูลถี่แค่ไหน | **ตัดสินใจแล้ว (2026-12-24):** ทุก 15 นาที | Phase 4 |
 | D9 | วิธีคำนวณ P-224 ใน Go เพราะ `crypto/ecdh` ไม่รองรับ | **ตัดสินใจแล้ว (2026-12-24):** ใช้ `crypto/elliptic` ใน standard library: ไม่เพิ่ม dependency และทดสอบแล้วว่าใช้ได้ แต่ `ScalarMult` ถูกประกาศเป็น deprecated | Phase 4 |
-| D8 | วิธี login และที่ deploy | **ตัดสินใจแล้วบางส่วน (2026-12-25):** เดิมเลือกรหัสผ่านและ Google แล้วเปลี่ยนในวันเดียวกันเป็นรหัสช่องเดียว (รหัสเจ้าของและรหัสของรถ) ส่วนที่ deploy เลือก Cloudflare + Neon + Oracle ฟรี ตามหัวข้อ "Deploy" ซึ่งยังรออนุมัติแบบ และยังไม่เริ่ม deploy | ก่อน deploy |
+| D8 | วิธี login และที่ deploy | **ตัดสินใจแล้วบางส่วน (2026-12-25):** เดิมเลือกรหัสผ่านและ Google แล้วเปลี่ยนในวันเดียวกันเป็นรหัสช่องเดียว (รหัสเจ้าของและรหัสของรถ) ส่วนที่ deploy เลือก Cloudflare + Neon + Oracle ฟรี ตามหัวข้อ "Deploy" อนุมัติแบบแล้ว แต่ยังไม่เริ่ม deploy | ก่อน deploy |

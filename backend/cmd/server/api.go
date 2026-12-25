@@ -80,7 +80,8 @@ func health(pool *pgxpool.Pool, logins *auth.Service, lastFetch func() time.Time
 		CollectorLastSuccessAt *time.Time `json:"collectorLastSuccessAt"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		// Long enough for a database that has to wake up first.
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
 		if err := pool.Ping(ctx); err != nil {
 			slog.Error("health check failed", "error", err)

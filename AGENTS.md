@@ -50,6 +50,7 @@ Phase rules:
 | Backend | Go Modular Monolith |
 | Database | PostgreSQL 18, pgx v5 driver |
 | Runtime | Docker |
+| Hosting (approved 2026-12-25, not live) | Cloudflare static assets and Tunnel (`cloudflared`), Neon, Oracle Always Free |
 | Apple Find My | Macless-Haystack, run as a separate program |
 | Google Find Hub | GoogleFindMyTools, Phase 7 only |
 
@@ -66,6 +67,7 @@ The planned layout of all parts is in `PLANS.md`.
 - `backend/`: Go API and the collector.
 - `backend/migrations/`: SQL applied when the server starts. Add a new file for every schema change.
 - `compose.yaml`: API and PostgreSQL. `backend/compose.test.yaml`: throwaway database for tests.
+- `compose.prod.yaml`: API, Macless-Haystack, and `cloudflared` on the rented machine. `frontend/wrangler.jsonc`: the website on Cloudflare.
 
 ## Location and UI Wording Rules
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +24,8 @@ func Open(ctx context.Context, url, password string) (*pgxpool.Pool, error) {
 	if password != "" {
 		config.ConnConfig.Password = password
 	}
+	// A database that slept may have dropped a connection without a word. Replace it soon.
+	config.PingTimeout = 2 * time.Second
 	return pgxpool.NewWithConfig(ctx, config)
 }
 

@@ -6,12 +6,7 @@
     <meta name="description" content="ดูตำแหน่งที่พบรถของคุณล่าสุด" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>RodYuNai</title>
-    <script>
-      // Runs before first paint so the saved theme does not flash.
-      try {
-        if (localStorage.getItem('rodyunai-theme') === 'light') document.documentElement.dataset.theme = 'light'
-      } catch {}
-    </script>
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

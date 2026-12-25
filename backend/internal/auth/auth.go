@@ -20,6 +20,13 @@ import (
 
 const (
 	sessionLifetime = 30 * 24 * time.Hour
+	// Anyone with a code can log in again and again, so each code keeps only its newest sessions.
+	maxSessions = 20
+
+	// Logins with one code wait for each other. A small server has only 4 database
+	// connections, so at most this many logins may hold one, and not for long.
+	maxLogins    = 2
+	loginTimeout = 10 * time.Second
 
 	// 80 random bits cannot be guessed over the network, so wrong codes need no pause.
 	// A pause would let anyone lock the owner out.
@@ -45,10 +52,11 @@ type Service struct {
 	pool      *pgxpool.Pool
 	publicURL string // where browsers reach this API
 	vehicles  Vehicles
+	logins    chan struct{} // holds one value for every running login
 }
 
 func New(pool *pgxpool.Pool, publicURL string, vehicles Vehicles) *Service {
-	return &Service{pool, publicURL, vehicles}
+	return &Service{pool, publicURL, vehicles, make(chan struct{}, maxLogins)}
 }
 
 // access is what a session may do.
@@ -129,19 +137,42 @@ func (s *Service) login(ctx context.Context, text string) (string, error) {
 	if len(code) != codeLength {
 		return "", errWrongCode
 	}
+	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+	select {
+	case s.logins <- struct{}{}:
+		defer func() { <-s.logins }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	random := make([]byte, 32)
 	_, _ = rand.Read(random)
 	token := base64.RawURLEncoding.EncodeToString(random)
 
-	// The lock waits for a replacement of this code, so its sessions cannot outlive it.
-	tag, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at, code_id)
-		SELECT $1, now() + $2::interval, id FROM access_codes WHERE code_hash = $3 FOR KEY SHARE`,
-		hash(token), sessionLifetime, hash(code))
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The lock waits for a replacement of this code, so its sessions cannot outlive it.
+		// It also makes logins with the same code run one after the other, for the limit.
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id FROM access_codes WHERE code_hash = $1 FOR NO KEY UPDATE`, hash(code)).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errWrongCode
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO sessions (token_hash, expires_at, code_id)
+			VALUES ($1, now() + $2::interval, $3)`, hash(token), sessionLifetime, id); err != nil {
+			return err
+		}
+		// Expired sessions are left to DeleteExpired, so the two never wait for each other.
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash IN (
+			SELECT token_hash FROM sessions
+			WHERE code_id = $1 AND token_hash <> $2 AND expires_at > now()
+			ORDER BY created_at DESC OFFSET $3)`, id, hash(token), maxSessions-1)
+		return err
+	})
 	if err != nil {
 		return "", err
-	}
-	if tag.RowsAffected() == 0 {
-		return "", errWrongCode
 	}
 	return token, nil
 }

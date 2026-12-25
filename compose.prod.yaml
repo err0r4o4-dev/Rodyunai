@@ -1,0 +1,70 @@
+# Everything that runs on the rented machine. The database is on Neon and the website is
+# on Cloudflare. No port is published: cloudflared connects outward and brings requests in.
+name: rodyunai-prod
+services:
+  api:
+    # Built elsewhere and copied here, because this machine is too small to build it.
+    image: rodyunai-api:${API_VERSION:?set API_VERSION in .env}
+    pull_policy: never
+    environment:
+      HTTP_ADDR: ":8080"
+      # verify-full makes sure that this really is the database server.
+      DATABASE_URL: postgres://${DATABASE_USER:?set DATABASE_USER in .env}@${DATABASE_HOST:?set DATABASE_HOST in .env}/${DATABASE_NAME:?set DATABASE_NAME in .env}?sslmode=verify-full
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
+      ALLOWED_ORIGINS: https://rodyunai.thirawat.dev
+      PUBLIC_URL: https://rodyunai-api.thirawat.dev
+      # Only one collector may run at a time. Set it to off while the one at home still runs.
+      HAYSTACK_URL: ${HAYSTACK_URL:-http://haystack:6176}
+      TAG_KEYS: ${TAG_KEYS:-}
+    networks: [edge, haystack]
+    healthcheck:
+      test: ["CMD", "/server", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    networks: [edge]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    restart: unless-stopped
+
+  haystack:
+    # Commit 82e2089. The command skips the update that the image runs at every start.
+    image: christld/macless-haystack@sha256:7ade13a25a73fe0c5e1e0ce9eed9d2bc1eef3357c5f01aec1b5fa30804d66779
+    command: ["sh", "-c", "./endpoint/install_coreadi && exec python -u endpoint/mh_endpoint.py"]
+    volumes:
+      # The Apple login. Never delete it without the owner.
+      - haystack_data:/app/endpoint/data
+    networks: [apple, haystack]
+    mem_limit: 512m # so that it cannot take the memory of the API
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: none # registering shows the Apple ID and the 2FA code
+    restart: unless-stopped
+
+networks:
+  # The API and cloudflared: outward to Neon and Cloudflare.
+  edge:
+  # The API and Macless-Haystack. cloudflared is not here.
+  haystack:
+    internal: true
+  # Macless-Haystack alone: outward to Apple.
+  apple:
+
+volumes:
+  haystack_data:

@@ -3,7 +3,7 @@
 //	server              run the API
 //	server link-tag     attach a tag to a vehicle
 //	server new-owner-code  replace the owner's code and show it once
-//	server healthcheck  exit 0 when the API on this machine is healthy
+//	server healthcheck  exit 0 when the API on this machine answers
 package main
 
 import (
@@ -162,6 +162,8 @@ func newOwnerCode(ctx context.Context) error {
 	return nil
 }
 
+// healthcheck does not touch the database: it runs every few seconds, and a database that
+// is billed by use would never sleep. GET /api/health is the check that includes it.
 func healthcheck(ctx context.Context) error {
 	_, port, err := net.SplitHostPort(config.HTTPAddr())
 	if err != nil {
@@ -169,7 +171,7 @@ func healthcheck(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/api/health", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/api/session", nil)
 	if err != nil {
 		return err
 	}
