@@ -50,6 +50,7 @@ The project uses no SIM and no GPS module.
 - The dashed line in the history connects sightings by time. It is not the actual route.
 - The system depends on Macless-Haystack, which is not an official Apple service. It may stop working when Apple changes its systems, and using it may affect the Apple ID.
 - Phones that stay near the vehicle may show an unknown tracker alert. This has not been tested.
+- The tag cannot tell that it is off or was just turned on. History only marks the first point after at least 6 hours without any, which also happens when no iPhone passes by.
 - The tag is not an anti-theft system. If it is removed or loses power, no new locations arrive.
 - Map tiles load from OpenStreetMap, so the tile provider can see which area is being viewed.
 

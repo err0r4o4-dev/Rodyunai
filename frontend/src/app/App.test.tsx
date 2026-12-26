@@ -98,6 +98,33 @@ describe('history', () => {
     expect(screen.getByText('เส้นประเชื่อมจุดตามเวลา ไม่ใช่เส้นทางจริง')).toBeInTheDocument()
   })
 
+  it('marks the first point after a long gap that started before the range', async () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+    const getHistory = vi.fn<ApiClient['getHistory']>((id, _from, to) =>
+      Promise.resolve(
+        new Date(to) > new Date() ? [location('today', id)] : [location('before', id, hoursAgo(8.5))],
+      ),
+    )
+    open('/history', { getHistory })
+    const label = await screen.findByText('พบอีกครั้งหลังหายไป 8 ชั่วโมง', {}, LONG)
+    expect(label.closest('button')).toHaveTextContent('แม่นยำประมาณ')
+    // The point before the range is only for comparing.
+    expect(screen.getAllByRole('button', { name: /แม่นยำประมาณ/ })).toHaveLength(1)
+    const [, from] = getHistory.mock.calls[0]!
+    expect(getHistory.mock.calls.at(-1)![2]).toBe(from)
+  })
+
+  it('keeps the points without a label when the time before the range fails to load', async () => {
+    const getHistory = vi.fn<ApiClient['getHistory']>((id, _from, to) =>
+      new Date(to) > new Date() ? Promise.resolve([location('today', id)]) : Promise.reject(new Error('down')),
+    )
+    open('/history', { getHistory })
+    await screen.findByRole('button', { name: /แม่นยำประมาณ/ }, LONG)
+    await waitFor(() => expect(getHistory.mock.calls.some(([, , to]) => new Date(to) <= new Date())).toBe(true))
+    expect(screen.queryByText(/พบอีกครั้ง|จุดแรก/)).toBeNull()
+    expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
+  })
+
   it('ignores a slow response for the previously selected vehicle', async () => {
     let finishSlow: (locations: Location[]) => void = () => {}
     const getHistory: ApiClient['getHistory'] = (id) =>

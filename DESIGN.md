@@ -101,6 +101,8 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - "7 วัน" means today and the previous 6 days. "กำหนดเอง" includes both the start and end dates.
 - The vehicle and range filters share one bar. The list is a timeline with the header "จุดที่พบ" and the number of points, and date headings stay visible while scrolling.
 - Sort the list from newest to oldest. Show time, accuracy, and source, and group by date when the range is longer than 1 day.
+- Mark the first point after at least 6 hours without any with a flag icon and "พบอีกครั้งหลังหายไป 8 ชั่วโมง" **(proposed: 6 hours)**. For the oldest point, compare with the 7 days before the range. When those have no point, show "จุดแรกในรอบกว่า 7 วัน". When they cannot be loaded, show no mark.
+- That mark is a guess. Do not write that the tag was off or turned on, because no phone passing by looks the same.
 - Do not show street or place names.
 - The list and map points use the same data and have equal counts. Selecting one highlights the other.
 - Always show this text with the dashed line: "เส้นประเชื่อมจุดตามเวลา ไม่ใช่เส้นทางจริง".
