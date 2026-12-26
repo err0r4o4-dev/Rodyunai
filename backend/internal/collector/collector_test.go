@@ -240,7 +240,7 @@ func TestRunSchedule(t *testing.T) {
 		for i := 1; i < 11; i++ {
 			gaps = append(gaps, (at[i]-at[i-1])/time.Minute)
 		}
-		if at[0] != 2*time.Minute || !slices.Equal(gaps, []time.Duration{15, 15, 30, 60, 120, 240, 360, 360, 360, 15}) {
+		if at[0] != 2*time.Minute || !slices.Equal(gaps, []time.Duration{5, 5, 30, 60, 120, 240, 360, 360, 360, 5}) {
 			t.Errorf("first call after %v, then gaps in minutes %d", at[0], gaps)
 		}
 	})
