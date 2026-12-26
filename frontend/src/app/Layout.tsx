@@ -7,7 +7,7 @@ import { useSession } from '../shared/state/session'
 import { useSignOut } from '../shared/state/useSignOut'
 import { BrandMark } from '../shared/ui/Brand'
 import { Button, ICON_BUTTON } from '../shared/ui/Button'
-import { ErrorNotice, LoadingLabel, NoServer, Skeleton } from '../shared/ui/states'
+import { ErrorNotice, LoadingLabel, Skeleton } from '../shared/ui/states'
 
 const MENU = [
   { to: '/', label: 'แผนที่', icon: MapPin },
@@ -52,7 +52,7 @@ export function Layout() {
       </div>
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <Suspense fallback={<LoadingPage />}>
-          {/* Settings holds the server URL, which is needed before login. */}
+          {/* Settings holds the theme, which phones cannot change anywhere else. */}
           {pathname === '/settings' ? (
             <Outlet />
           ) : (
@@ -126,12 +126,6 @@ function SignedInOnly({ children }: { children: ReactNode }) {
       return <LoginPage />
     case 'checking':
       return <LoadingPage />
-    case 'no-server':
-      return (
-        <div className="mx-auto max-w-xl p-4 lg:p-8">
-          <NoServer />
-        </div>
-      )
     case 'failed':
       return (
         <div className="mx-auto max-w-xl p-4 lg:p-8">

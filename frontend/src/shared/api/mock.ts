@@ -95,9 +95,6 @@ export function createMockClient(scenario: MockScenario = 'normal', delayMs = 45
             new Date(l.seenAt) < new Date(to),
         ),
       ),
-    // Hosts ending in .invalid never exist, so they stand in for an unreachable server.
-    checkHealth: (url) =>
-      respond(() => undefined, scenario === 'error' || new URL(url).hostname.endsWith('.invalid')),
     getRole: () => Promise.resolve(role),
     login: (code) =>
       respond(() => {

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../api/context'
 import type { Role } from '../api/client'
-import { NoServerError } from '../api/http'
 import { CookieError, SessionContext, type SessionStatus } from './session'
 
 type Known = { status: SessionStatus; sessionId: number; role: Role | null }
@@ -18,16 +17,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // An answer is ignored when a newer check started after it.
   const version = useRef(0)
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     const current = ++version.current
-    try {
-      const role = await api.getRole()
-      if (current !== version.current) return
-      setKnown((old) => (role ? signedIn(old, role) : { ...old, status: 'signed-out' }))
-    } catch (error) {
-      if (current !== version.current) return
-      setKnown((old) => ({ ...old, status: error instanceof NoServerError ? 'no-server' : 'failed' }))
-    }
+    return api.getRole().then(
+      (role) => {
+        if (current !== version.current) return
+        setKnown((old) => (role ? signedIn(old, role) : { ...old, status: 'signed-out' }))
+      },
+      () => {
+        if (current !== version.current) return
+        setKnown((old) => ({ ...old, status: 'failed' }))
+      },
+    )
   }, [api])
 
   useEffect(() => {
@@ -65,7 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const current = version.current
       await api.login(code)
       const role = await api.getRole()
-      // The server may have changed meanwhile, so only a new answer is right.
+      // A late sign-out may have finished meanwhile, so only a new answer is right.
       if (current !== version.current) return load()
       if (!role) throw new CookieError('The browser did not keep the session cookie')
       version.current += 1

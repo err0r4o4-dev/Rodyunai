@@ -1,7 +1,7 @@
 import { createContext, use } from 'react'
 import type { Role } from '../api/client'
 
-export type SessionStatus = 'checking' | 'no-server' | 'failed' | 'signed-out' | 'signed-in'
+export type SessionStatus = 'checking' | 'failed' | 'signed-out' | 'signed-in'
 
 export type SessionState = {
   status: SessionStatus
@@ -9,7 +9,7 @@ export type SessionState = {
   sessionId: number
   /** Of the current session, or of the last one while signed out. */
   role: Role | null
-  /** Asks the server again. Used after an error and after the server changes. */
+  /** Asks the server again. Used after an error. */
   check: () => Promise<void>
   /** Rejects when the server refuses the code or the browser refuses the cookie. */
   signIn: (code: string) => Promise<void>

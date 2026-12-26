@@ -6,18 +6,20 @@ import './index.css'
 import { createHttpClient } from './shared/api/http'
 import type { MockScenario } from './shared/api/mock'
 import { reloadOnce } from './shared/lib/reloadOnce'
-import { readServerUrl } from './shared/lib/serverUrl'
 
 // A page that stayed open during a release asks for files that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {
   if (reloadOnce(() => location.reload())) event.preventDefault()
 })
 
+// Set when the website is built for the internet. The default is the API on this computer.
+const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8081'
+
 // Made-up locations are only for development. A production build always uses the real API.
 const scenario = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock') : null
 const api =
   scenario === null
-    ? createHttpClient(readServerUrl)
+    ? createHttpClient(API_URL)
     : (await import('./shared/api/mock')).createMockClient(scenario as MockScenario)
 
 createRoot(document.getElementById('root')!).render(

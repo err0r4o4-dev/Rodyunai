@@ -13,8 +13,6 @@ export interface ApiClient {
   getLatest(vehicleId: string): Promise<Location | null>
   /** from <= seenAt < to, newest first. */
   getHistory(vehicleId: string, from: string, to: string): Promise<Location[]>
-  /** Resolves when the server at this URL is healthy. */
-  checkHealth(serverUrl: string): Promise<void>
   /** null without a valid session. */
   getRole(): Promise<Role | null>
   /** Takes the owner's code or the code of a vehicle. Rejects with status 401 for a wrong one. */
