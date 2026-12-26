@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '../api/context'
+import { StatusError } from '../api/http'
 import type { VehicleInput } from '../types'
 import { useSession } from './session'
 import { VehiclesContext, type VehicleItem } from './vehicles'
 
+/** Deleted between the request for the list and the one for its location. */
+const isGone = (error: unknown) => error instanceof StatusError && error.status === 404
+
 export function VehiclesProvider({ children }: { children: ReactNode }) {
   const api = useApi()
-  const { status, sessionId } = useSession()
+  const { status, sessionId, role } = useSession()
   const signedIn = status === 'signed-in'
   const [vehicles, setVehicles] = useState<VehicleItem[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [loadedAt, setLoadedAt] = useState<number | null>(null)
   const [chosenId, setChosenId] = useState<string | null>(null)
   // A response is ignored when a newer load or a mutation started after it.
   const version = useRef(0)
@@ -24,20 +29,30 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
     setVehicles(null)
     setFailed(false)
     setLoading(true)
+    setLoadedAt(null)
   }
 
   const load = useCallback(async () => {
     const current = ++version.current
     try {
       const list = await api.listVehicles()
-      const items = await Promise.all(
-        list.map(async (vehicle) => ({ ...vehicle, latest: await api.getLatest(vehicle.id) })),
-      )
+      // One failed location must not hide the other vehicles.
+      const results = await Promise.allSettled(list.map((vehicle) => api.getLatest(vehicle.id)))
       if (current !== version.current) return false
-      setVehicles(items)
-      setFailed(false)
+      const complete = results.every((result) => result.status === 'fulfilled' || isGone(result.reason))
+      setVehicles((old) =>
+        list.flatMap((vehicle, i): VehicleItem[] => {
+          const result = results[i]!
+          if (result.status === 'fulfilled') return [{ ...vehicle, latest: result.value }]
+          if (isGone(result.reason)) return []
+          const known = old?.find((item) => item.id === vehicle.id)
+          return [{ ...vehicle, latest: known?.latest ?? null, latestUnknown: !known || known.latestUnknown }]
+        }),
+      )
+      setFailed(!complete)
       setLoading(false)
-      return true
+      if (complete) setLoadedAt(Date.now())
+      return complete
     } catch {
       if (current !== version.current) return false
       setFailed(true)
@@ -57,6 +72,17 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
       session.current = null
     }
   }, [load, signedIn, sessionId])
+
+  // Another tab may have entered the code of another vehicle, which has the same role.
+  const isViewer = signedIn && role === 'viewer'
+  useEffect(() => {
+    if (!isViewer) return
+    const onVisible = () => {
+      if (!document.hidden) void load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [isViewer, load])
 
   const refresh = useCallback(() => {
     setLoading(true)
@@ -118,6 +144,7 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
       vehicles: visible,
       loading,
       failed,
+      loadedAt,
       selectedId,
       select: setChosenId,
       refresh,
@@ -125,7 +152,7 @@ export function VehiclesProvider({ children }: { children: ReactNode }) {
       save,
       remove,
     }),
-    [visible, loading, failed, selectedId, refresh, refreshQuietly, save, remove],
+    [visible, loading, failed, loadedAt, selectedId, refresh, refreshQuietly, save, remove],
   )
   return <VehiclesContext value={value}>{children}</VehiclesContext>
 }

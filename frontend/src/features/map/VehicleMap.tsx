@@ -1,6 +1,6 @@
 import { Navigation, X } from 'lucide-react'
 import type { Map as LeafletMap } from 'leaflet'
-import { useLayoutEffect, useMemo, useState, type Ref } from 'react'
+import { useLayoutEffect, useMemo, useRef, type Ref } from 'react'
 import { Circle, Marker, Popup, useMap, useMapEvents } from 'react-leaflet'
 import { markerIcon } from '../../shared/lib/marker'
 import { formatFull, isOld, relativeTime } from '../../shared/lib/time'
@@ -36,7 +36,7 @@ export function VehicleMap(props: Props) {
 
   return (
     <BaseMap ref={ref} label="แผนที่ตำแหน่งที่พบล่าสุด" center={DEFAULT_CENTER} zoom={OVERVIEW_ZOOM}>
-      <InitialView location={selected?.latest ?? null} />
+      <FirstView vehicles={vehicles} selected={selected} />
       <CloseOnMapClick onClose={onClosePopup} />
       {vehicles.filter(hasLocation).map((item) => (
         <Pin key={item.id} item={item} selected={item.id === selected?.id} onSelect={onSelect} />
@@ -57,12 +57,18 @@ export function VehicleMap(props: Props) {
   )
 }
 
-function InitialView({ location }: { location: Location | null }) {
+/** Shows the selected vehicle when the map opens, or when its first location arrives later. */
+function FirstView({ vehicles, selected }: Pick<Props, 'vehicles' | 'selected'>) {
   const map = useMap()
-  const [initial] = useState(location)
+  const before = useRef<{ map: LeafletMap; vehicles: VehicleItem[] }>(null)
   useLayoutEffect(() => {
-    if (initial) centerOn(map, initial, OVERVIEW_ZOOM, false)
-  }, [map, initial])
+    const old = before.current
+    before.current = { map, vehicles }
+    if (!selected?.latest) return
+    // Later locations, and vehicles chosen from the list, must not move the map from here.
+    const wasKnown = old?.map === map && old.vehicles.some((item) => item.id === selected.id && item.latest)
+    if (!wasKnown) centerOn(map, selected.latest, OVERVIEW_ZOOM, false)
+  }, [map, vehicles, selected])
   return null
 }
 

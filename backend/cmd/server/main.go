@@ -134,11 +134,17 @@ func linkTag(ctx context.Context, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	_, pool, err := openDatabase(ctx)
+	c, pool, err := openDatabase(ctx)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	// Linking replaces the tag that works now, so a wrong name must stop here.
+	if *source == "apple" {
+		if err := collector.CheckKey(c.TagKeys, *keyRef); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
+	}
 	if err := vehicle.NewService(pool).LinkTag(ctx, *vehicleID, *source, *keyRef); err != nil {
 		return err
 	}

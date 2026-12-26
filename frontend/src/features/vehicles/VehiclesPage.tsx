@@ -1,9 +1,9 @@
 import { Pencil, Plus, Share2, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { isOld, relativeTime } from '../../shared/lib/time'
+import { isOld } from '../../shared/lib/time'
 import { useNow } from '../../shared/lib/useNow'
-import { typeLabel } from '../../shared/lib/vehicle'
+import { lastSeenText, typeLabel } from '../../shared/lib/vehicle'
 import { useSession } from '../../shared/state/session'
 import { useVehicles, type VehicleItem } from '../../shared/state/vehicles'
 import { Button, ICON_BUTTON } from '../../shared/ui/Button'
@@ -82,7 +82,7 @@ export function VehiclesPage() {
               </div>
               <div className="px-4 pt-3 pb-4 text-sm md:py-4">
                 <p className={item.latest ? '' : 'text-ink-muted'}>
-                  {item.latest ? `พบล่าสุดเมื่อ ${relativeTime(item.latest.seenAt, now)}` : 'ยังไม่พบตำแหน่ง'}
+                  {lastSeenText(item, now)}
                 </p>
                 {item.latest && isOld(item.latest.seenAt, now) && <OldDataWarning />}
               </div>

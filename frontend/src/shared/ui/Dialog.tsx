@@ -15,6 +15,7 @@ type Props = {
 export function Dialog({ open, onClose, title, locked = false, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const pressedOutside = useRef(false)
 
   useEffect(() => {
     const dialog = ref.current
@@ -43,8 +44,12 @@ export function Dialog({ open, onClose, title, locked = false, children }: Props
         if (locked) event.preventDefault()
       }}
       onClose={onClose}
+      // Dragging out of the dialog, such as to select text, also ends in a click on this element.
+      onPointerDown={(event) => {
+        pressedOutside.current = event.target === event.currentTarget
+      }}
       onClick={(event) => {
-        if (event.target === ref.current && !locked) onClose()
+        if (event.target === event.currentTarget && pressedOutside.current && !locked) onClose()
       }}
     >
       <div className="p-5 lg:p-6">

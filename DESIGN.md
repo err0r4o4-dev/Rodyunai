@@ -69,13 +69,15 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 | Never seen | "ยังไม่พบตำแหน่ง" |
 | Older than 24 hours | "ข้อมูลเก่ากว่า 24 ชั่วโมง รถอาจไม่ได้อยู่ตรงนี้แล้ว" |
 | Load failed | "โหลดข้อมูลไม่สำเร็จ" + "ลองอีกครั้ง" button |
+| Location of one vehicle failed, none known before | "โหลดตำแหน่งไม่สำเร็จ" on that vehicle, with the load error above the list |
+| Page file failed to download, or the page broke | "โหลดหน้านี้ไม่สำเร็จ" + "ลองอีกครั้ง" button, which reloads. The menu stays usable |
 
 - Never use "Live", "สด", "real-time", or "ตำแหน่งปัจจุบัน" in the UI.
 - Show the full time in `Asia/Bangkok` next to the relative time in detail views.
 - Data is old when `now - seenAt > 24 hours`.
 - Without a valid code, show the code page on every page except Settings. After that, open the page that was asked for.
 - When a refresh fails, keep the existing data on screen and show the error with it.
-- Map and History read the API again every minute while the tab is visible, and on return to the tab after a longer absence. This shows no loading state and does not move the map.
+- Map and History read the API again every minute while the tab is visible, on return to the tab after a longer absence, and at once when the page opens with data older than a minute. This shows no loading state and does not move the map, except to the first location ever of the selected vehicle.
 
 ## 1. Map ("แผนที่")
 
@@ -101,7 +103,7 @@ Dark values are estimated from the image. Use tokens and do not hardcode colors 
 - "7 วัน" means today and the previous 6 days. "กำหนดเอง" includes both the start and end dates.
 - The vehicle and range filters share one bar. The list is a timeline with the header "จุดที่พบ" and the number of points, and date headings stay visible while scrolling.
 - Sort the list from newest to oldest. Show time, accuracy, and source, and group by date when the range is longer than 1 day.
-- Mark the first point after at least 6 hours without any with a flag icon and "พบอีกครั้งหลังหายไป 8 ชั่วโมง" **(proposed: 6 hours)**. For the oldest point, compare with the 7 days before the range. When those have no point, show "จุดแรกในรอบกว่า 7 วัน". When they cannot be loaded, show no mark.
+- Mark the first point after at least 6 hours without any with a flag icon and "พบอีกครั้งหลังหายไป 8 ชั่วโมง" **(proposed: 6 hours)**. For the oldest point, compare with the 7 days before the range. When those have no point but an older one is stored, show "จุดแรกในรอบกว่า 7 วัน". Show no mark when nothing older is stored, because the tag may be new or the history deleted after 30 days, or when it cannot be loaded.
 - That mark is a guess. Do not write that the tag was off or turned on, because no phone passing by looks the same.
 - Do not show street or place names.
 - The list and map points use the same data and have equal counts. Selecting one highlights the other.

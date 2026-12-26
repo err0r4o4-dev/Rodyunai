@@ -1,13 +1,20 @@
 import { createContext, use } from 'react'
 import type { Location, Vehicle, VehicleInput } from '../types'
 
-export type VehicleItem = Vehicle & { latest: Location | null }
+export type VehicleItem = Vehicle & {
+  latest: Location | null
+  /** The location failed to load and no earlier one is known, so null does not mean "never seen". */
+  latestUnknown?: boolean
+}
 
 export type VehiclesState = {
   /** null until the first load succeeds. Kept when a later refresh fails. */
   vehicles: VehicleItem[] | null
   loading: boolean
+  /** True as well when only the location of some vehicles failed to load. */
   failed: boolean
+  /** When everything was last loaded, or null for never in this session. */
+  loadedAt: number | null
   selectedId: string | null
   select: (id: string) => void
   /** Resolves to true when fresh data was loaded. */

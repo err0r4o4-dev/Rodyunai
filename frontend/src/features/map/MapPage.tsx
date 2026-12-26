@@ -16,8 +16,8 @@ import { centerOn } from './view'
 const FOCUS_ZOOM = 16
 
 export default function MapPage() {
-  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly } = useVehicles()
-  useAutoRefresh(refreshQuietly)
+  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly, loadedAt } = useVehicles()
+  useAutoRefresh(refreshQuietly, loadedAt)
   const now = useNow()
   const map = useRef<LeafletMap>(null)
   const [popupOpen, setPopupOpen] = useState(true)

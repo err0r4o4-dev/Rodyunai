@@ -364,6 +364,34 @@ func TestAFailingTagDoesNotBlockTheOthers(t *testing.T) {
 	}
 }
 
+// The endpoint works when it answers for one tag, so only that tag has a problem.
+func TestAFailingTagDoesNotSlowTheOthers(t *testing.T) {
+	captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		c := newFake(t, 2, nil)
+		failing, _ := c.loadKey("tag-0")
+		var at []time.Time
+		c.fetch = func(_ context.Context, id string) ([]report, error) {
+			if id == failing.ID() {
+				return nil, &fetchError{reason: "timeout"}
+			}
+			at = append(at, time.Now())
+			return nil, nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Hour)
+		defer cancel()
+		c.Run(ctx)
+		if len(at) < 2 {
+			t.Fatalf("the working tag was fetched %d times in 3 hours", len(at))
+		}
+		for i := 1; i < len(at); i++ {
+			if gap := at[i].Sub(at[i-1]); gap > interval+time.Minute {
+				t.Fatalf("the working tag waited %v, want about %v", gap, interval)
+			}
+		}
+	})
+}
+
 func TestSharedKeyIsNotCollected(t *testing.T) {
 	captureLogs(t)
 	fetched := 0
