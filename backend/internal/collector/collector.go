@@ -79,16 +79,16 @@ func (c *Collector) LastSuccess() time.Time {
 func (c *Collector) Run(ctx context.Context) {
 	wait, failures, rejected := startDelay, 0, 0
 	for sleep(ctx, wait) {
-		fetched, err := c.cycle(ctx)
+		answered, err := c.cycle(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		var failure *fetchError
 		failed := errors.As(err, &failure)
-		if failed {
-			failures++
-		} else if fetched {
+		if answered { // the endpoint works, even when it failed for another tag
 			failures, rejected = 0, 0
+		} else if failed {
+			failures++
 		} // otherwise nothing was asked, so the endpoint may still be failing
 		wait = interval
 		if failures > 0 {
@@ -97,7 +97,7 @@ func (c *Collector) Run(ctx context.Context) {
 				wait = min(wait*2, maxBackoff)
 			}
 		}
-		if !failed {
+		if !failed || answered {
 			continue
 		}
 		if failure.status != http.StatusNotImplemented {
@@ -110,8 +110,8 @@ func (c *Collector) Run(ctx context.Context) {
 }
 
 // cycle collects every tag once. It stops at the first endpoint error, because the next
-// tag would most likely fail too. fetched reports whether the endpoint was asked.
-func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
+// tag would most likely fail too. answered reports whether it answered for at least one tag.
+func (c *Collector) cycle(ctx context.Context) (answered bool, problems error) {
 	defer func() {
 		if v := recover(); v != nil { // the API must keep running
 			slog.Error("the collector panicked", "type", fmt.Sprintf("%T", v))
@@ -130,15 +130,16 @@ func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
 	c.failedTag = ""
 
 	keys, problems := c.loadKeys(tags)
+	asked := false
 	for _, tag := range tags {
 		key, ok := keys[tag.ID]
 		if !ok {
 			continue
 		}
-		if fetched && !sleep(ctx, c.gap) {
-			return fetched, ctx.Err()
+		if asked && !sleep(ctx, c.gap) {
+			return answered, ctx.Err()
 		}
-		fetched = true
+		asked = true
 		started := time.Now()
 		reports, err := c.fetch(ctx, key.ID())
 		if err != nil {
@@ -146,8 +147,9 @@ func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
 				slog.Error("could not fetch reports", "tag", tag.ID, "duration", time.Since(started), "error", err)
 			}
 			c.failedTag = tag.ID
-			return fetched, errors.Join(problems, err)
+			return answered, errors.Join(problems, err)
 		}
+		answered = true
 		// Linking a tag again gives it a new id, and fetching can take over a minute.
 		current, err := c.list(ctx)
 		if err != nil {
@@ -161,10 +163,10 @@ func (c *Collector) cycle(ctx context.Context) (fetched bool, problems error) {
 		}
 		problems = errors.Join(problems, c.save(ctx, tag, key, reports, started))
 	}
-	if fetched && problems == nil {
+	if answered && problems == nil {
 		c.lastSuccess.Store(time.Now().UnixMilli())
 	}
-	return fetched, problems
+	return answered, problems
 }
 
 func (c *Collector) list(ctx context.Context) ([]vehicle.Tag, error) {

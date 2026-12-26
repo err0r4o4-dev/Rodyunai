@@ -8,6 +8,7 @@ import { useSignOut } from '../shared/state/useSignOut'
 import { BrandMark } from '../shared/ui/Brand'
 import { Button, ICON_BUTTON } from '../shared/ui/Button'
 import { ErrorNotice, LoadingLabel, Skeleton } from '../shared/ui/states'
+import { PageBoundary } from './PageBoundary'
 
 const MENU = [
   { to: '/', label: 'แผนที่', icon: MapPin },
@@ -18,6 +19,12 @@ const MENU = [
 
 export function Layout() {
   const { pathname } = useLocation()
+  // The key lets the other pages open after one of them failed.
+  const page = (
+    <PageBoundary key={pathname}>
+      <Outlet />
+    </PageBoundary>
+  )
   return (
     <div className="flex h-dvh flex-col-reverse lg:flex-row">
       <div className="flex shrink-0 flex-col border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] lg:w-60 lg:border-t-0 lg:border-r lg:pb-0">
@@ -53,13 +60,7 @@ export function Layout() {
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <Suspense fallback={<LoadingPage />}>
           {/* Settings holds the theme, which phones cannot change anywhere else. */}
-          {pathname === '/settings' ? (
-            <Outlet />
-          ) : (
-            <SignedInOnly>
-              <Outlet />
-            </SignedInOnly>
-          )}
+          {pathname === '/settings' ? page : <SignedInOnly>{page}</SignedInOnly>}
         </Suspense>
       </main>
     </div>

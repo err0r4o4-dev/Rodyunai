@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Map as LeafletMap } from 'leaflet'
 import { MemoryRouter } from 'react-router'
@@ -77,6 +77,42 @@ describe('map', () => {
     await user.click(screen.getByRole('button', { name: /รถคันใหม่/ }))
     expect(button).toBeDisabled()
   })
+
+  it('keeps the other vehicles when one location fails to load', async () => {
+    const good = createMockClient('normal', 0)
+    const getLatest = vi.fn<ApiClient['getLatest']>((id) =>
+      id === 'v2' ? Promise.reject(new Error('down')) : good.getLatest(id),
+    )
+    const { user } = open('/', { getLatest })
+    const list = await screen.findByRole('region', { name: 'รถของฉัน' }, LONG)
+    expect(within(list).getByText('โหลดข้อมูลไม่สำเร็จ')).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: /รถยนต์/ })).toHaveTextContent('โหลดตำแหน่งไม่สำเร็จ')
+    expect(document.querySelectorAll('[data-kind="pin"]')).toHaveLength(3)
+
+    getLatest.mockImplementation(good.getLatest)
+    await user.click(screen.getByRole('button', { name: 'รีเฟรช' }))
+    await waitFor(() => expect(document.querySelectorAll('[data-kind="pin"]')).toHaveLength(4))
+    expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
+
+    // The last known location stays, and the others still get their new one.
+    getLatest.mockImplementation((id) =>
+      id === 'v2' ? Promise.reject(new Error('down')) : Promise.resolve({ ...location('new', id), accuracyM: 12 }),
+    )
+    await user.click(screen.getByRole('button', { name: 'รีเฟรช' }))
+    expect(await screen.findByText('แม่นยำประมาณ 12 ม.')).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: /รถยนต์/ })).toHaveTextContent('พบล่าสุดเมื่อ')
+    expect(within(list).getByText('โหลดข้อมูลไม่สำเร็จ')).toBeInTheDocument()
+  })
+
+  it('leaves out a vehicle that was deleted while the list was loading', async () => {
+    const good = createMockClient('normal', 0)
+    open('/', {
+      getLatest: (id) => (id === 'v2' ? Promise.reject(new StatusError(404)) : good.getLatest(id)),
+    })
+    const list = await screen.findByRole('region', { name: 'รถของฉัน' }, LONG)
+    expect(within(list).getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
+  })
 })
 
 describe('history', () => {
@@ -123,6 +159,45 @@ describe('history', () => {
     await waitFor(() => expect(getHistory.mock.calls.some(([, , to]) => new Date(to) <= new Date())).toBe(true))
     expect(screen.queryByText(/พบอีกครั้ง|จุดแรก/)).toBeNull()
     expect(screen.queryByText('โหลดข้อมูลไม่สำเร็จ')).toBeNull()
+  })
+
+  describe('without any point in the 7 days before the range', () => {
+    const DAY = 86_400_000
+    /** Answers with one point now, nothing in the week before the range, and `older` before that. */
+    const openHistory = (older: Location[]) => {
+      const getHistory = vi.fn<ApiClient['getHistory']>((id, from, to) => {
+        if (new Date(to) > new Date()) return Promise.resolve([location('today', id)])
+        const isWeekBefore = Date.parse(to) - Date.parse(from) === 7 * DAY
+        return Promise.resolve(isWeekBefore ? [] : older)
+      })
+      return { getHistory, ...open('/history', { getHistory }) }
+    }
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+
+    it('marks the oldest point when an older one exists', async () => {
+      openHistory([location('old', 'v1', new Date(Date.now() - 12 * DAY).toISOString())])
+      expect(await screen.findByText('จุดแรกในรอบกว่า 7 วัน', {}, LONG)).toBeInTheDocument()
+    })
+
+    it('does not mark the first point ever', async () => {
+      const { getHistory } = openHistory([])
+      await screen.findByRole('button', { name: /แม่นยำประมาณ/ }, LONG)
+      await waitFor(() => expect(getHistory.mock.calls.length).toBeGreaterThan(1))
+      await settle()
+      expect(screen.queryByText(/พบอีกครั้ง|จุดแรก/)).toBeNull()
+    })
+
+    it('does not mark a point when the history before it is already deleted', async () => {
+      const { getHistory, user } = openHistory([])
+      await user.click(await screen.findByRole('radio', { name: 'กำหนดเอง' }, LONG))
+      const start = new Date(Date.now() - 28 * DAY).toISOString().slice(0, 10)
+      getHistory.mockClear()
+      fireEvent.change(screen.getByLabelText('วันเริ่มต้น'), { target: { value: start } })
+      await screen.findByRole('button', { name: /แม่นยำประมาณ/ })
+      await waitFor(() => expect(getHistory.mock.calls.length).toBeGreaterThan(1))
+      await settle()
+      expect(screen.queryByText(/พบอีกครั้ง|จุดแรก/)).toBeNull()
+    })
   })
 
   it('ignores a slow response for the previously selected vehicle', async () => {
@@ -240,6 +315,58 @@ describe('automatic refresh', () => {
     await act(async () => setHidden(false))
     expect(listVehicles).toHaveBeenCalledTimes(calls + 1)
   })
+
+  it('loads at once when the map opens with old data, but not with new data', async () => {
+    const good = createMockClient('normal', 0)
+    const listVehicles = vi.fn(good.listVehicles)
+    const { user } = open('/vehicles', { listVehicles })
+    await screen.findByRole('heading', { name: 'รถยนต์' })
+    await user.click(screen.getByRole('link', { name: 'แผนที่' }))
+    await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
+    expect(listVehicles).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    await minutePasses()
+    await minutePasses()
+    expect(listVehicles).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('link', { name: 'แผนที่' }))
+    await screen.findByRole('button', { name: 'รีเฟรช' })
+    expect(listVehicles).toHaveBeenCalledTimes(2)
+  })
+
+  it('moves the map to the first location of a vehicle, and only to that one', async () => {
+    const setView = vi.spyOn(LeafletMap.prototype, 'setView')
+    const getLatest = vi.fn<ApiClient['getLatest']>().mockResolvedValue(null)
+    open('/', { getLatest })
+    await screen.findByRole('button', { name: 'รีเฟรช' }, LONG)
+    const moves = setView.mock.calls.length
+    // The third vehicle is not the selected one until it is the only one with a location.
+    const found = (lat: number) => (id: string) =>
+      Promise.resolve(id === 'v3' ? { ...location(`at-${lat}`, id), lat } : null)
+    getLatest.mockImplementation(found(14.5))
+    await minutePasses()
+    await waitFor(() => expect(document.querySelectorAll('[data-kind="pin"]')).toHaveLength(1))
+    expect(setView).toHaveBeenCalledTimes(moves + 1)
+    expect((setView.mock.lastCall![0] as { lat: number }).lat).toBeCloseTo(14.5, 1)
+
+    getLatest.mockImplementation(found(15.5))
+    await minutePasses()
+    expect(setView).toHaveBeenCalledTimes(moves + 1)
+  })
+
+  it('removes a mark when a late report arrives for the time before the range', async () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+    let before = [location('before', 'v1', hoursAgo(8.5))]
+    const today = [location('today', 'v1')]
+    open('/history', {
+      getHistory: (_id, _from, to) => Promise.resolve(new Date(to) > new Date() ? today : before),
+    })
+    await screen.findByText('พบอีกครั้งหลังหายไป 8 ชั่วโมง', {}, LONG)
+    before = [location('late', 'v1', hoursAgo(1)), ...before]
+    await minutePasses()
+    await waitFor(() => expect(screen.queryByText(/พบอีกครั้ง/)).toBeNull())
+    expect(points()).toHaveLength(1)
+  })
 })
 
 describe('vehicles', () => {
@@ -275,6 +402,22 @@ describe('vehicles', () => {
     await user.click(within(dialog).getByRole('button', { name: 'ลบ' }))
     expect(await screen.findByText('ลบแล้ว')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'รถยนต์' })).toBeNull()
+  })
+
+  it('closes a dialog by a press outside it, but not by dragging out of it', async () => {
+    const { user } = open('/vehicles')
+    await user.click(await screen.findByRole('button', { name: 'แก้ไข รถยนต์' }))
+    const dialog = screen.getByRole('dialog', { name: 'แก้ไขรถ' })
+    // Selecting text and letting go outside: the browser sends the click to the dialog element.
+    fireEvent.pointerDown(screen.getByLabelText('ชื่อรถ'))
+    fireEvent.pointerUp(dialog)
+    fireEvent.click(dialog)
+    expect(dialog).toHaveAttribute('open')
+
+    fireEvent.pointerDown(dialog)
+    fireEvent.pointerUp(dialog)
+    fireEvent.click(dialog)
+    expect(dialog).not.toHaveAttribute('open')
   })
 })
 
@@ -543,6 +686,42 @@ describe('change of session', () => {
     await act(async () => signOuts[1]!())
     await act(async () => finishLogin())
     expect(await screen.findByRole('button', { name: 'ออกจากระบบบนอุปกรณ์นี้' })).toBeVisible()
+  })
+
+  it('lets the user try again when a sign-out finishes during the login', async () => {
+    const good = createMockClient('normal', 0)
+    const signOuts: (() => void)[] = []
+    const logout: ApiClient['logout'] = () =>
+      new Promise((resolve) => signOuts.push(() => resolve(good.logout())))
+    let finishLogin: () => void = () => {}
+    // The late sign-out removes the new session, so the server knows no role afterwards.
+    const login: ApiClient['login'] = () => new Promise((resolve) => (finishLogin = resolve))
+    const getRole = vi.fn(good.getRole)
+    const { user } = open('/vehicles', { ...good, logout, login, getRole })
+    await screen.findByRole('heading', { name: 'รถยนต์' })
+    await user.click(screen.getByRole('link', { name: 'ตั้งค่า' }))
+    await user.click(await screen.findByRole('button', { name: 'ออกจากระบบ' }))
+    await user.click(screen.getByRole('button', { name: 'ออกจากระบบบนอุปกรณ์นี้' }))
+    await act(async () => signOuts[0]!())
+    await user.click(screen.getByRole('link', { name: 'รถของฉัน' }))
+    await user.type(await screen.findByLabelText('รหัส'), 'made-up-code{Enter}')
+    getRole.mockClear()
+    signOuts[1]!()
+    await waitFor(() => expect(getRole).toHaveBeenCalledTimes(1)) // the sign-out has finished
+    await act(async () => finishLogin())
+    expect(await screen.findByText('เข้าใช้ไม่สำเร็จ ลองอีกครั้ง')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'เข้าดู' })).toBeEnabled()
+  })
+
+  it('shows the other vehicle after another tab entered the code of another vehicle', async () => {
+    const vehicles = await createMockClient('normal', 0).listVehicles()
+    const listVehicles = vi.fn<ApiClient['listVehicles']>().mockResolvedValue(vehicles.slice(0, 1))
+    open('/vehicles', { getRole: () => Promise.resolve('viewer'), listVehicles })
+    await screen.findByRole('heading', { name: 'มอเตอร์ไซค์' })
+    listVehicles.mockResolvedValue(vehicles.slice(1, 2))
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(await screen.findByRole('heading', { name: 'รถยนต์' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'มอเตอร์ไซค์' })).toBeNull()
   })
 
   it('does not keep vehicles of the last session when the next one fails to load', async () => {

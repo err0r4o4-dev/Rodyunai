@@ -1,4 +1,5 @@
-import { isOld, relativeTime } from '../../shared/lib/time'
+import { isOld } from '../../shared/lib/time'
+import { lastSeenText } from '../../shared/lib/vehicle'
 import type { VehicleItem } from '../../shared/state/vehicles'
 import { OldDataWarning } from '../../shared/ui/states'
 import { VehicleBadge } from '../../shared/ui/VehicleIcon'
@@ -31,7 +32,7 @@ export function VehicleList({ vehicles, selectedId, now, onSelect }: Props) {
             <span className="min-w-0 flex-1">
               <span className="block font-semibold wrap-anywhere">{item.name}</span>
               <span className={`block text-sm ${item.id === selectedId ? 'text-ink' : 'text-ink-muted'}`}>
-                {item.latest ? `พบล่าสุดเมื่อ ${relativeTime(item.latest.seenAt, now)}` : 'ยังไม่พบตำแหน่ง'}
+                {lastSeenText(item, now)}
               </span>
               {item.latest && isOld(item.latest.seenAt, now) && <OldDataWarning />}
             </span>

@@ -30,11 +30,12 @@ export function LoginPage() {
     setShown(false) // browsers may remember what was sent from a plain text field
     setMessage('')
     try {
-      await signIn(code) // this page goes away
+      await signIn(code) // this page usually goes away
     } catch (error) {
       setMessage(explain(error))
-      setBusy(false)
       field.current?.focus()
+    } finally {
+      setBusy(false)
     }
   }
 

@@ -70,6 +70,12 @@ func findKey(tagKeys, ref string) (Key, error) {
 	return parseKey(found[0])
 }
 
+// CheckKey reports why the collector could not use the key with this name, if so.
+func CheckKey(tagKeys, ref string) error {
+	_, err := findKey(tagKeys, ref)
+	return err
+}
+
 type sighting struct {
 	Lat, Lng, AccuracyM float64
 	SeenAt              time.Time

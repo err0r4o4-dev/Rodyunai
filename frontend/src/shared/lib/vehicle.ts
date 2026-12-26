@@ -1,4 +1,6 @@
+import type { VehicleItem } from '../state/vehicles'
 import type { Location, VehicleType } from '../types'
+import { relativeTime } from './time'
 
 export const VEHICLE_TYPES: { value: VehicleType; label: string }[] = [
   { value: 'motorcycle', label: 'มอเตอร์ไซค์' },
@@ -24,3 +26,9 @@ export const accuracyText = (location: Location) =>
 
 export const sourceText = (location: Location) =>
   location.source === 'apple' ? 'จาก Apple Find My' : 'จาก Google Find Hub'
+
+/** One line about when a vehicle was last seen. */
+export function lastSeenText({ latest, latestUnknown }: VehicleItem, now: number): string {
+  if (latest) return `พบล่าสุดเมื่อ ${relativeTime(latest.seenAt, now)}`
+  return latestUnknown ? 'โหลดตำแหน่งไม่สำเร็จ' : 'ยังไม่พบตำแหน่ง'
+}

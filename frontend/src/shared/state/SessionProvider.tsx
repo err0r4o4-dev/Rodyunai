@@ -17,16 +17,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // An answer is ignored when a newer check started after it.
   const version = useRef(0)
 
-  const load = useCallback(() => {
+  /** Resolves to the role the server knows, or null when there is none or it cannot be read. */
+  const load = useCallback((): Promise<Role | null> => {
     const current = ++version.current
     return api.getRole().then(
       (role) => {
-        if (current !== version.current) return
-        setKnown((old) => (role ? signedIn(old, role) : { ...old, status: 'signed-out' }))
+        if (current === version.current)
+          setKnown((old) => (role ? signedIn(old, role) : { ...old, status: 'signed-out' }))
+        return role
       },
       () => {
-        if (current !== version.current) return
-        setKnown((old) => ({ ...old, status: 'failed' }))
+        if (current === version.current) setKnown((old) => ({ ...old, status: 'failed' }))
+        return null
       },
     )
   }, [api])
@@ -56,9 +58,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [api, signedInNow])
 
-  const check = useCallback(() => {
+  const check = useCallback(async () => {
     setKnown((old) => ({ ...old, status: 'checking' }))
-    return load()
+    await load()
   }, [load])
 
   const signIn = useCallback(
@@ -67,7 +69,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await api.login(code)
       const role = await api.getRole()
       // A late sign-out may have finished meanwhile, so only a new answer is right.
-      if (current !== version.current) return load()
+      if (current !== version.current) {
+        if (!(await load())) throw new Error('A sign-out ended the new session')
+        return
+      }
       if (!role) throw new CookieError('The browser did not keep the session cookie')
       version.current += 1
       setKnown((old) => signedIn(old, role))
@@ -78,7 +83,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const current = version.current
     await api.logout()
-    if (current !== version.current) return load()
+    if (current !== version.current) {
+      await load()
+      return
+    }
     version.current += 1
     setKnown((old) => ({ ...old, status: 'signed-out' }))
   }, [api, load])

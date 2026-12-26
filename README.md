@@ -145,7 +145,7 @@ The collector asks Macless-Haystack for reports every 5 minutes, starting 2 minu
    docker network connect rodyunai_haystack rodyunai-haystack
    ```
 
-3. Link the tag with the `link-tag` command above. Only reports from after this moment are saved.
+3. Link the tag with the `link-tag` command above. It refuses a name that the running API does not have in `TAG_KEYS`. Only reports from after this moment are saved.
 4. Check the result. The log shows counts only, never places or keys.
 
    ```powershell

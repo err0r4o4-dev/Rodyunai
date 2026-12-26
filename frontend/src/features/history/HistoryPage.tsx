@@ -28,8 +28,8 @@ const PRESETS: { value: RangePreset; label: string }[] = [
 ]
 
 export default function HistoryPage() {
-  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly } = useVehicles()
-  useAutoRefresh(refreshQuietly)
+  const { vehicles, loading, failed, selectedId, select, refresh, refreshQuietly, loadedAt } = useVehicles()
+  useAutoRefresh(refreshQuietly, loadedAt)
   const vehicle = vehicles?.find((item) => item.id === selectedId)
   return (
     <div className="mx-auto flex min-h-full max-w-7xl flex-col p-4 lg:h-full lg:px-8 lg:py-6">
@@ -74,9 +74,9 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
           : null
   const query =
     incomplete || rangeError ? null : { vehicleId: vehicle.id, ...dateRange(preset, today, custom) }
-  const { locations, failed: historyFailed, retry, refreshQuietly } = useHistory(query)
+  const { locations, refreshes, failed: historyFailed, retry, refreshQuietly } = useHistory(query)
   useAutoRefresh(refreshQuietly)
-  const earlier = useEarlierPoint(query, locations)
+  const earlier = useEarlierPoint(query, locations, refreshes)
   const failed = query !== null && historyFailed
   // One notice covers both requests, because they usually fail together.
   const onRetry = () => {

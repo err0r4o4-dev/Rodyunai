@@ -1,10 +1,16 @@
 import { useEffect, useEffectEvent } from 'react'
 
-/** Calls refresh on a schedule while the page is visible, and once on return after a long absence. */
-export function useAutoRefresh(refresh: () => Promise<unknown>, intervalMs = 60_000) {
+const INTERVAL_MS = 60_000
+
+/**
+ * Calls refresh on a schedule while the page is visible, and once on return after a long absence.
+ * `loadedAt` is when the data was last loaded: a page that opens with old data refreshes at once.
+ */
+export function useAutoRefresh(refresh: () => Promise<unknown>, loadedAt: number | null = null) {
   const onRefresh = useEffectEvent(refresh)
+  const getLoadedAt = useEffectEvent(() => loadedAt)
   useEffect(() => {
-    let startedAt = Date.now()
+    let startedAt = getLoadedAt() ?? Date.now()
     let running = false
     const run = async () => {
       // A slow server must not collect overlapping requests.
@@ -17,14 +23,15 @@ export function useAutoRefresh(refresh: () => Promise<unknown>, intervalMs = 60_
         running = false
       }
     }
-    const onVisible = () => {
-      if (Date.now() - startedAt >= intervalMs) void run()
+    const runIfOld = () => {
+      if (Date.now() - startedAt >= INTERVAL_MS) void run()
     }
-    const timer = setInterval(() => void run(), intervalMs)
-    document.addEventListener('visibilitychange', onVisible)
+    runIfOld()
+    const timer = setInterval(() => void run(), INTERVAL_MS)
+    document.addEventListener('visibilitychange', runIfOld)
     return () => {
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
+      document.removeEventListener('visibilitychange', runIfOld)
     }
-  }, [intervalMs])
+  }, [])
 }
