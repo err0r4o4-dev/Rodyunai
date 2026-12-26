@@ -159,87 +159,66 @@ To turn the collector off, add `HAYSTACK_URL='off'` to `.env`, run `docker compo
 
 ## Deploy
 
-Prepared but not live. Do not run this before the open items of Phase 6 in [Todo.md](Todo.md) are done. The design and its limits are under "Deploy" in [PLANS.md](PLANS.md).
+Prepared but not live. Every push to `main` runs the checks, updates the API on the VM, and then updates the website. The design and its limits are under "Deploy" in [PLANS.md](PLANS.md).
 
 | Part | Runs on | File |
 | --- | --- | --- |
 | Website | Cloudflare | `frontend/wrangler.jsonc`, `frontend/public/_headers` |
-| API, collector, Macless-Haystack, tunnel | One x86 machine | `compose.prod.yaml` |
-| Database | Neon | `backend/migrations/`, applied when the API starts |
+| API, collector, PostgreSQL, Macless-Haystack | The VM at home | `compose.prod.yaml` |
+| Checks and deploy | GitHub Actions, with a runner on the VM | `.github/workflows/` |
 
-Build the website with the address of the API. Without `VITE_API_URL`, the website looks for the API on the visitor's own computer and does not work. To move the API to another address, change `connect-src` in `frontend/public/_headers` too, then build and upload again.
+Keep this repository private: whoever can run code on the runner controls the VM.
 
-```powershell
-$env:VITE_API_URL = 'https://rodyunai-api.thirawat.dev'
-npm --prefix frontend run build
-Remove-Item Env:VITE_API_URL
-```
+The Deploy workflow builds the website with the address of the API in `VITE_API_URL`. To move the API to another address, change it there and in `connect-src` in `frontend/public/_headers`.
 
-Build the API on this computer and copy the file to the machine, because 1 GB of memory is too little to build there. Use a new version for every release.
+On the VM, everything is in `~/apps/rodyunai`: `.env`, `compose.yaml` (replaced by every deploy), and `backups` (one dump before each update, the newest 10). The files contain secrets and real locations.
 
-```powershell
-docker build --platform linux/amd64 -t rodyunai-api:<version> backend
-docker save rodyunai-api:<version> -o "$HOME/rodyunai-api.tar"
-```
+### First time
 
-On the machine, `.env` needs the values listed at the end of `.env.example` and `TAG_KEYS`. Only its owner may read it (`chmod 600 .env`). `DATABASE_USER` and `DATABASE_NAME` must be plain letters, digits, `_`, or `-`.
+Steps marked **VM** run in a terminal on the VM, in `~/apps/rodyunai`. Steps marked **home** run in PowerShell on the computer that has the data now.
 
-In Cloudflare, the tunnel sends `rodyunai-api.thirawat.dev` to `http://api:8080`, and a rate limit covers everything under `/api/`. On the machine, open only SSH, add swap, and put no secrets in the settings of the instance.
-
-#### First time
-
-Steps marked **home** run in PowerShell on this computer. The others run on the machine, in the folder with `compose.prod.yaml`.
-
-1. **home** Stop the collector, because two must never run at the same time. Add `HAYSTACK_URL='off'` to `.env`, then:
+1. **VM** Create `.env` with `POSTGRES_PASSWORD`, `TAG_KEYS=''`, and `HAYSTACK_URL='off'`, then run `chmod 600 .env`.
+2. Merge to `main` and wait for the deploy. The website is skipped until step 8.
+3. **home** Turn the collector off, because two must never run at the same time. Add `HAYSTACK_URL='off'` to `.env`, then:
 
    ```powershell
    docker compose up -d
    docker compose logs api --tail 5   # must say "the collector is off"
    ```
 
-2. **home** Make a backup. It contains real locations.
+4. **home** Export the data and copy it to the VM. The file contains real locations.
 
    ```powershell
    docker compose exec postgres pg_dump -U rodyunai -Fc --no-owner --no-acl -f /tmp/home.dump rodyunai
    docker compose cp postgres:/tmp/home.dump "$HOME/rodyunai-home.dump"
+   scp "$HOME/rodyunai-home.dump" <user>@<vm>:apps/rodyunai/home.dump
    ```
 
-3. **home** Restore it into the empty Neon database before the API starts there. Afterwards, compare the counts with the same query at home.
+5. **VM** Replace the empty database with it. Only do this the first time: `--clean` deletes what is there.
 
-   ```powershell
-   $db = 'host=<host> dbname=<name> user=<user> sslmode=verify-full sslrootcert=system'
-   $env:PGPASSWORD = Read-Host 'Neon password' -MaskInput
-   docker run --rm -e PGPASSWORD -v "${HOME}/rodyunai-home.dump:/home.dump:ro" postgres:18.7-alpine pg_restore --no-owner --no-acl --exit-on-error --single-transaction -d $db /home.dump
-   docker run --rm -e PGPASSWORD postgres:18.7-alpine psql $db -c "SELECT (SELECT count(*) FROM vehicles) AS vehicles, (SELECT count(*) FROM tags) AS tags, (SELECT count(*) FROM locations) AS locations"
-   Remove-Item Env:PGPASSWORD
+   ```bash
+   docker compose stop api
+   docker compose exec -T postgres pg_restore -U rodyunai -d rodyunai --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction < home.dump
+   docker compose up -d --wait
+   docker compose exec postgres psql -U rodyunai -c "SELECT (SELECT count(*) FROM vehicles) AS vehicles, (SELECT count(*) FROM tags) AS tags, (SELECT count(*) FROM locations) AS locations"
    ```
 
-4. Load the image: `docker load -i rodyunai-api.tar`
-5. Register the Apple ID: `docker compose -f compose.prod.yaml run --rm haystack`. Press Ctrl+C once it says `serving at`. Macless-Haystack cannot ask for the login in the background, so do this before the next step.
-6. Start everything: `docker compose -f compose.prod.yaml up -d --wait`
-7. Make a new owner's code: `docker compose -f compose.prod.yaml exec api /server new-owner-code`
-8. **home** Build the website as shown above, then upload it. `login` opens the browser and is needed once.
+   Compare the counts with the same query at home, then delete `home.dump`.
 
-   ```powershell
-   npx --yes wrangler@4.177.0 login
-   npx --yes wrangler@4.177.0 deploy --config frontend/wrangler.jsonc
-   ```
+6. **VM** Make a new owner's code: `docker compose exec api /server new-owner-code`
+7. In Cloudflare, add a rate limit for everything under `/api/`, then let the tunnel of the VM send `rodyunai-api.thirawat.dev` to `http://127.0.0.1:8081`.
+8. In Cloudflare, create an API token from the template "Edit Cloudflare Workers", only for this account and `thirawat.dev`. Save it in GitHub as the Actions secret `CLOUDFLARE_API_TOKEN`, then run the Deploy workflow again.
+9. **VM** Register the Apple ID: `docker compose run --rm haystack`. Press Ctrl+C once it says `serving at`. Macless-Haystack cannot ask for the login in the background.
+10. **VM** In `.env`, fill in `TAG_KEYS`, remove `HAYSTACK_URL`, and add `COMPOSE_PROFILES='collector'`. Then run `docker compose up -d --wait`.
+11. Test the owner's code, the code of a vehicle, the map, and the history. After 15 minutes, look for `collected reports` in `docker compose logs api`.
 
-9. Test the owner's code, the code of a vehicle, the map, and the history. After 5 minutes without use, load the page again. After 15 minutes, look for `collected reports` in `docker compose -f compose.prod.yaml logs api`.
+To go back, set `HAYSTACK_URL='off'` in `.env` on the VM, remove `COMPOSE_PROFILES`, and run `docker compose down` without `-v`. Then remove `HAYSTACK_URL` from `.env` at home and run `docker compose up -d`.
 
-To go back, run `docker compose -f compose.prod.yaml down` without `-v`, then remove `HAYSTACK_URL` from `.env` at home and run `docker compose up -d`.
+### Update
 
-#### Update
+Merge to `main`. A failed check or a failed backup stops the deploy before anything changes. If the new version does not start, the deploy fails and the old one does not come back by itself: fix it with a new commit. Restore a dump only if the database itself is wrong.
 
-Back up Neon first, because the API changes the database when it starts. Do this once a week as well. Use `$db` and `PGPASSWORD` from step 3.
-
-```powershell
-docker run --rm -e PGPASSWORD -v "${HOME}:/backup" postgres:18.7-alpine pg_dump -Fc --no-owner --no-acl -f /backup/rodyunai-neon.dump $db
-```
-
-Then load the new image, change `API_VERSION` in `.env`, repeat step 6, upload the website, and test again.
-
-The health check of the container only tells whether the API answers, so that the database can sleep. `GET /api/health` includes the database. Outside monitors must use `/api/session` instead, or they keep the database awake.
+The health check of the container only tells whether the API answers. `GET /api/health` includes the database, so monitors should use that.
 
 ## Documents
 
