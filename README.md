@@ -45,11 +45,12 @@ The project uses no SIM and no GPS module.
 
 - This is not real-time. A location changes only when a participating device passes by and sends a report.
 - A vehicle parked where few people pass may have no new location for a long time.
-- The map and history pages read the server again every minute while they are open. The server asks Apple every 15 minutes, so new locations still arrive late.
+- The map and history pages read the server again every minute while they are open. The server asks Apple every 5 minutes, so new locations still arrive late.
 - Refresh reads the latest data from the server. It does not trigger a search for the vehicle.
 - The dashed line in the history connects sightings by time. It is not the actual route.
 - The system depends on Macless-Haystack, which is not an official Apple service. It may stop working when Apple changes its systems, and using it may affect the Apple ID.
 - Phones that stay near the vehicle may show an unknown tracker alert. This has not been tested.
+- The tag cannot tell that it is off or was just turned on. History only marks the first point after at least 6 hours without any, which also happens when no iPhone passes by.
 - The tag is not an anti-theft system. If it is removed or loses power, no new locations arrive.
 - Map tiles load from OpenStreetMap, so the tile provider can see which area is being viewed.
 
@@ -134,7 +135,7 @@ docker compose exec api /server link-tag -vehicle <vehicle-id> -source apple -ke
 
 ### Collector
 
-The collector asks Macless-Haystack for reports every 15 minutes, starting 2 minutes after the server starts. It sends nothing until a tag is linked.
+The collector asks Macless-Haystack for reports every 5 minutes, starting 2 minutes after the server starts. It sends nothing until a tag is linked.
 
 1. Put the value after `Private key:` in the `.keys` file of the tag into `TAG_KEYS` in `.env`, as `<key-name>:<private key>`. Separate several tags with commas. Do not paste it anywhere else.
 2. Start the API, then let Macless-Haystack join its network. Repeat the second command after every `docker compose down`, or if that container is created again.
@@ -210,7 +211,7 @@ Steps marked **VM** run in a terminal on the VM, in `~/apps/rodyunai`. Steps mar
 8. In Cloudflare, create an API token from the template "Edit Cloudflare Workers", only for this account and `thirawat.dev`. Save it in GitHub as the Actions secret `CLOUDFLARE_API_TOKEN`, then run the Deploy workflow again.
 9. **VM** Register the Apple ID: `docker compose run --rm haystack`. Press Ctrl+C once it says `serving at`. Macless-Haystack cannot ask for the login in the background.
 10. **VM** In `.env`, fill in `TAG_KEYS`, remove `HAYSTACK_URL`, and add `COMPOSE_PROFILES='collector'`. Then run `docker compose up -d --wait`.
-11. Test the owner's code, the code of a vehicle, the map, and the history. After 15 minutes, look for `collected reports` in `docker compose logs api`.
+11. Test the owner's code, the code of a vehicle, the map, and the history. After 10 minutes, look for `collected reports` in `docker compose logs api`.
 
 To go back, set `HAYSTACK_URL='off'` in `.env` on the VM, remove `COMPOSE_PROFILES`, and run `docker compose down` without `-v`. Then remove `HAYSTACK_URL` from `.env` at home and run `docker compose up -d`.
 

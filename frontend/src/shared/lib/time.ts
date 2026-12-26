@@ -10,9 +10,14 @@ export type CustomRange = { start: string; end: string }
 export function relativeTime(iso: string, now: number): string {
   const elapsed = now - new Date(iso).getTime()
   if (elapsed < MINUTE) return 'ไม่ถึง 1 นาทีที่แล้ว'
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} นาทีที่แล้ว`
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)} ชั่วโมงที่แล้ว`
-  return `${Math.floor(elapsed / DAY)} วันที่แล้ว`
+  return `${durationText(elapsed)}ที่แล้ว`
+}
+
+/** Rounds down to whole minutes, hours, or days. */
+export function durationText(ms: number): string {
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)} นาที`
+  if (ms < DAY) return `${Math.floor(ms / HOUR)} ชั่วโมง`
+  return `${Math.floor(ms / DAY)} วัน`
 }
 
 export const isOld = (iso: string, now: number) => now - new Date(iso).getTime() > DAY

@@ -5,6 +5,9 @@ import type { Location } from '../../shared/types'
 type Result = { key: string; locations: Location[] | null; failed: boolean }
 export type HistoryQuery = { vehicleId: string; from: string; to: string }
 
+/** How far before the range to look for the previous point. */
+export const LOOKBACK_DAYS = 7
+
 const sameIds = (a: Location[], b: Location[]) =>
   a.length === b.length && a.every((item, i) => item.id === b[i]!.id)
 
@@ -53,4 +56,31 @@ export function useHistory(query: HistoryQuery | null) {
     refreshQuietly,
     retry: useCallback(() => setAttempt((n) => n + 1), []),
   }
+}
+
+/**
+ * The last point before the range: null when there is none in LOOKBACK_DAYS, and undefined while
+ * it is unknown. It loads after the points and again when they change. A failure stays silent,
+ * because the points are complete without it.
+ */
+export function useEarlierPoint(query: HistoryQuery | null, locations: Location[] | null) {
+  const api = useApi()
+  const [result, setResult] = useState<{ key: string; point: Location | null } | null>(null)
+  const { vehicleId, from } = query ?? {}
+  const key = [vehicleId, from].join('|')
+
+  useEffect(() => {
+    if (!vehicleId || !from || !locations?.length) return
+    let active = true
+    const start = new Date(Date.parse(from) - LOOKBACK_DAYS * 24 * 60 * 60_000).toISOString()
+    api.getHistory(vehicleId, start, from).then(
+      (earlier) => active && setResult({ key, point: earlier[0] ?? null }),
+      () => {},
+    )
+    return () => {
+      active = false
+    }
+  }, [api, key, vehicleId, from, locations])
+
+  return result?.key === key ? result.point : undefined
 }

@@ -18,7 +18,8 @@ import { Segmented } from '../../shared/ui/Segmented'
 import { EmptyState, ErrorNotice, LoadingLabel, NoVehicles, OldDataWarning, Skeleton } from '../../shared/ui/states'
 import { HistoryList } from './HistoryList'
 import { HistoryMap } from './HistoryMap'
-import { useHistory } from './useHistory'
+import { returnLabels } from './gaps'
+import { useEarlierPoint, useHistory } from './useHistory'
 
 const PRESETS: { value: RangePreset; label: string }[] = [
   { value: 'today', label: 'วันนี้' },
@@ -75,6 +76,7 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
     incomplete || rangeError ? null : { vehicleId: vehicle.id, ...dateRange(preset, today, custom) }
   const { locations, failed: historyFailed, retry, refreshQuietly } = useHistory(query)
   useAutoRefresh(refreshQuietly)
+  const earlier = useEarlierPoint(query, locations)
   const failed = query !== null && historyFailed
   // One notice covers both requests, because they usually fail together.
   const onRetry = () => {
@@ -153,6 +155,7 @@ function HistoryView({ vehicles, vehicle, onSelect }: ViewProps) {
         <div className="grid min-h-0 flex-1 gap-4 max-lg:grid-rows-[auto_1fr] lg:grid-cols-[20rem_1fr]">
           <HistoryList
             locations={locations}
+            labels={returnLabels(locations, earlier)}
             grouped={grouped}
             color={vehicle.color}
             selectedId={pointId}

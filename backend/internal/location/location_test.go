@@ -81,9 +81,9 @@ func TestSaveRejectsImpossibleValues(t *testing.T) {
 func TestDeleteExpiredKeepsTheNewestLocation(t *testing.T) {
 	ctx := context.Background()
 	service, ids := setup(t)
-	now := base.Add(location.Retention)
+	now := base.Add(30 * 24 * time.Hour) // decision D6
 	save(t, service, at(ids[0], "apple", base.Add(-time.Hour)))
-	save(t, service, at(ids[0], "apple", base)) // exactly 90 days old is still kept
+	save(t, service, at(ids[0], "apple", base)) // exactly 30 days old is still kept
 	save(t, service, at(ids[1], "apple", base.Add(-48*time.Hour)))
 	save(t, service, at(ids[1], "google", base.Add(-24*time.Hour))) // the only place we know
 

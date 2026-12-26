@@ -22,9 +22,10 @@ const VEHICLES: Vehicle[] = [
 ]
 
 // Made-up coordinates. v5 is left out because it has never been seen.
-const TRACKS: Record<string, { lat: number; lng: number; age: number; source: Location['source'] }> = {
+// `gap` is extra time without any sighting before the latest one.
+const TRACKS: Record<string, { lat: number; lng: number; age: number; gap?: number; source: Location['source'] }> = {
   v1: { lat: 13.75, lng: 100.53, age: 12 * MINUTE, source: 'apple' },
-  v2: { lat: 13.762, lng: 100.546, age: 28 * MINUTE, source: 'apple' },
+  v2: { lat: 13.762, lng: 100.546, age: 28 * MINUTE, gap: 5 * HOUR, source: 'apple' },
   v3: { lat: 13.742, lng: 100.514, age: HOUR, source: 'google' },
   v4: { lat: 13.735, lng: 100.541, age: 30 * HOUR, source: 'google' },
 }
@@ -37,7 +38,7 @@ function buildLocations(now: number): Location[] {
       lat: track.lat + (i === 0 ? 0 : Math.sin(i * 1.7) * 0.012),
       lng: track.lng + (i === 0 ? 0 : Math.cos(i * 2.3) * 0.014),
       accuracyM: 35 + ((i * 37) % 90),
-      seenAt: new Date(now - track.age - i * 4.3 * HOUR).toISOString(),
+      seenAt: new Date(now - track.age - i * 4.3 * HOUR - (i > 0 ? (track.gap ?? 0) : 0)).toISOString(),
       source: track.source,
     })),
   )

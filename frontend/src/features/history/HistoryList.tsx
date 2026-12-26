@@ -1,3 +1,4 @@
+import { Flag } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { bangkokDate, formatClock, formatDay } from '../../shared/lib/time'
 import { accuracyText, sourceText } from '../../shared/lib/vehicle'
@@ -6,13 +7,15 @@ import { ColorDot } from '../../shared/ui/VehicleIcon'
 
 type Props = {
   locations: Location[]
+  /** Extra text by location id, for the first point after a long gap. */
+  labels: Map<string, string>
   grouped: boolean
   color: string
   selectedId: string | null
   onSelect: (id: string) => void
 }
 
-export function HistoryList({ locations, grouped, color, selectedId, onSelect }: Props) {
+export function HistoryList({ locations, labels, grouped, color, selectedId, onSelect }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const groups = new Map<string, Location[]>()
   for (const item of locations) {
@@ -65,6 +68,12 @@ export function HistoryList({ locations, grouped, color, selectedId, onSelect }:
                       {accuracyText(item)}
                       <br />
                       {sourceText(item)}
+                      {labels.has(item.id) && (
+                        <span className="appear mt-0.5 flex items-start gap-1.5 font-semibold text-ink">
+                          <Flag aria-hidden className="mt-0.5 size-4 shrink-0" />
+                          <span>{labels.get(item.id)}</span>
+                        </span>
+                      )}
                     </span>
                   </button>
                 </li>

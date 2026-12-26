@@ -21,7 +21,8 @@ const (
 
 	// The limits of Apple are unknown, so these stay gentle. PLANS.md explains them.
 	startDelay = 2 * time.Minute
-	interval   = 15 * time.Minute // decision D7
+	interval   = 5 * time.Minute // decision D7
+	minBackoff = 30 * time.Minute
 	maxBackoff = 6 * time.Hour
 	tagGap     = 5 * time.Second
 
@@ -90,8 +91,11 @@ func (c *Collector) Run(ctx context.Context) {
 			failures, rejected = 0, 0
 		} // otherwise nothing was asked, so the endpoint may still be failing
 		wait = interval
-		for range failures {
-			wait = min(wait*2, maxBackoff)
+		if failures > 0 {
+			wait = minBackoff
+			for range failures - 1 {
+				wait = min(wait*2, maxBackoff)
+			}
 		}
 		if !failed {
 			continue

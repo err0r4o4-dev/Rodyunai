@@ -13,7 +13,7 @@ import (
 const (
 	day = 24 * time.Hour
 	// Retention is how long history is kept. The newest location is always kept.
-	Retention = 90 * day
+	Retention = 30 * day // decision D6
 	maxRange  = 31 * day
 )
 
